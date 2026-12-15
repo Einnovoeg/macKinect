@@ -1,0 +1,160 @@
+name: macOS build check
+
+# Compile and package macKinect on pushes to main, then verify the ZIP, DMG and
+# checksum file. This workflow only stores temporary Actions artifacts; it does
+# not create releases or upload GitHub release assets.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and verify package
+    # macos-26 is the current Apple Silicon GitHub-hosted runner label that
+    # worked for this project's Swift, CMake and packaging toolchain.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install cmake ninja pkg-config libusb jpeg-turbo
+
+      - name: Build Kinect dependencies
+        run: |
+          set -euo pipefail
+
+          # Pin the upstream releases that match the 2.0.0 packaging build.
+          git clone --depth 1 --branch v0.7.5 \
+            https://github.com/OpenKinect/libfreenect.git libfreenect
+          cmake -S libfreenect -B libfreenect/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_CPP=OFF \
+            -DBUILD_C_SYNC=OFF
+          cmake --build libfreenect/build -j4
+
+          # package-app.sh builds libfreenect2 from this source tree.
+          git clone --depth 1 --branch v0.2.1 \
+            https://github.com/OpenKinect/libfreenect2.git libfreenect2
+
+      - name: Package macKinect
+        run: ./package-app.sh
+
+      - name: Verify packaged artifacts
+        run: |
+          set -euo pipefail
+
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          test -n "$VERSION"
+
+          shopt -s nullglob
+          ZIPS=(dist/macKinect-"${VERSION}"-*.zip)
+          DMGS=(dist/macKinect-"${VERSION}"-*.dmg)
+          SUMS=(dist/macKinect-"${VERSION}"-*.sha256.txt)
+          if (( ${#ZIPS[@]} != 1 || ${#DMGS[@]} != 1 || ${#SUMS[@]} != 1 )); then
+            echo "Expected exactly one ZIP, one DMG and one checksum file for version ${VERSION}." >&2
+            ls -lh dist >&2 || true
+            exit 1
+          fi
+
+          ZIP_PATH="${ZIPS[0]}"
+          DMG_PATH="${DMGS[0]}"
+          CHECKSUM_PATH="${SUMS[0]}"
+
+          ls -lh "$ZIP_PATH" "$DMG_PATH" "$CHECKSUM_PATH"
+          cat "$CHECKSUM_PATH"
+
+          # The checksum file must list both assets by bare filename so users
+          # can run "shasum -a 256 -c" directly in their downloads folder.
+          awk 'BEGIN { bad = 0 } NF != 2 || $2 ~ /\// { bad = 1 } END { exit bad }' "$CHECKSUM_PATH"
+          EXPECTED_SUMS="$(printf '%s\n' "$(basename "$ZIP_PATH")" "$(basename "$DMG_PATH")" | sort)"
+          ACTUAL_SUMS="$(awk '{ print $2 }' "$CHECKSUM_PATH" | sort)"
+          test "$ACTUAL_SUMS" = "$EXPECTED_SUMS"
+          (cd dist && /usr/bin/shasum -a 256 -c "$(basename "$CHECKSUM_PATH")")
+
+          ZIP_ROOT="$(mktemp -d "$RUNNER_TEMP/mackinect-zip.XXXXXX")"
+          MOUNT_POINT="$(mktemp -d "$RUNNER_TEMP/mackinect-dmg.XXXXXX")"
+          MOUNTED=0
+          cleanup() {
+            if [[ "$MOUNTED" == "1" ]]; then
+              /usr/bin/hdiutil detach -quiet "$MOUNT_POINT" >/dev/null 2>&1 \
+                || /usr/bin/hdiutil detach -force -quiet "$MOUNT_POINT" >/dev/null 2>&1 \
+                || true
+            fi
+            rm -rf "$ZIP_ROOT" "$MOUNT_POINT"
+          }
+          trap cleanup EXIT
+
+          check_app() {
+            local app="$1"
+            local binary="$app/Contents/MacOS/macKinect"
+            local plist="$app/Contents/Info.plist"
+            test -x "$binary"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION"
+            /usr/bin/codesign --verify --verbose=2 --deep "$app"
+            /usr/bin/file "$binary"
+            /usr/bin/lipo -archs "$binary" | /usr/bin/grep -qw arm64
+          }
+
+          # Extract the ZIP and validate its layout, bundled components and signature.
+          /usr/bin/ditto -x -k "$ZIP_PATH" "$ZIP_ROOT"
+          APP="$(find "$ZIP_ROOT" -type d -name 'macKinect.app' -prune -print)"
+          test -d "$APP"
+          STAGE_DIR="$(dirname "$APP")"
+          test -f "$STAGE_DIR/Documentation/README.md"
+          test -f "$STAGE_DIR/Licenses/COPYING"
+          test -f "$STAGE_DIR/Licenses/LICENSE.md"
+          test -x "$STAGE_DIR/InstallSystemIntegration.command"
+          test -d "$APP/Contents/PlugIns/HAL/KinectAudioHAL.driver"
+          test -d "$APP/Contents/PlugIns/DAL/KinectCameraDAL.plugin"
+          test -d "$APP/Contents/Library/SystemExtensions/com.mackinect.app.cameraextension.systemextension"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
+          test ! -e "$APP/Contents/Resources/libfreenect/audios.bin"
+          test -n "$(find "$APP/Contents/Frameworks" -maxdepth 1 -name 'libfreenect.*.dylib' -print)"
+          test -n "$(find "$APP/Contents/Frameworks" -maxdepth 1 -name 'libfreenect2*.dylib' -print)"
+          check_app "$APP"
+          "$APP/Contents/MacOS/macKinect" --version | /usr/bin/grep -Fx "$VERSION"
+
+          # Validate the DMG checksum, mount it read-only and check the staged app.
+          /usr/bin/hdiutil verify "$DMG_PATH"
+          /usr/bin/hdiutil attach -nobrowse -readonly -noverify -mountpoint "$MOUNT_POINT" "$DMG_PATH"
+          MOUNTED=1
+          DMG_APP="$MOUNT_POINT/macKinect.app"
+          test -d "$DMG_APP"
+          test -f "$MOUNT_POINT/Documentation/README.md"
+          test -x "$MOUNT_POINT/InstallSystemIntegration.command"
+          check_app "$DMG_APP"
+          test "$(/usr/bin/shasum -a 256 "$APP/Contents/MacOS/macKinect" | awk '{ print $1 }')" \
+            = "$(/usr/bin/shasum -a 256 "$DMG_APP/Contents/MacOS/macKinect" | awk '{ print $1 }')"
+          /usr/bin/hdiutil detach -quiet "$MOUNT_POINT"
+          MOUNTED=0
+
+          echo "Packaged macKinect ${VERSION} artifacts passed verification."
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macKinect-build-${{ github.run_number }}
+          path: dist/macKinect-*
+          if-no-files-found: error
+          retention-days: 7
