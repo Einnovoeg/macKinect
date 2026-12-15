@@ -739,6 +739,14 @@ struct ContentView: View {
                 ))
                 .help("Run native Vision tracking on the live Kinect RGB stream.")
 
+                Toggle("Fuse Kinect Depth for 3D", isOn: $manager.trackingDepthFusionEnabled)
+                    .disabled(!manager.trackingEnabled)
+                    .help("Use the Kinect depth frame to lift Vision body and hand joints into 3D. Turn off to run 2D-only tracking.")
+
+                Toggle("Allow Estimated Trackers", isOn: $manager.trackingAllowEstimatedTrackers)
+                    .disabled(!manager.trackingEnabled)
+                    .help("Emit estimated head, hand, or hip poses when Vision cannot see all body parts. Leave off for stricter tracking.")
+
                 Toggle("Face Tracking", isOn: $manager.trackingFacesEnabled)
                     .disabled(!manager.trackingEnabled)
                     .help("Detect face rectangles in the live RGB stream.")
@@ -779,6 +787,41 @@ struct ContentView: View {
                 Text("Overlay coordinates are aligned to the RGB stream. Switch Preview Stream to RGB when tuning tracking.")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
+
+                Divider().overlay(Color.white.opacity(0.08))
+
+                Text("OSC Tracker Export")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+
+                Toggle("Send Trackers over OSC", isOn: Binding(
+                    get: { manager.trackingOSCEnabled },
+                    set: { manager.setTrackingOSCEnabled($0) }
+                ))
+                .help("Send /tracking/trackers head and body tracker poses over UDP OSC while tracking is running.")
+
+                HStack(spacing: 8) {
+                    TextField("Host", text: $manager.trackingOSCHost)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 160)
+                    TextField("Port", value: $manager.trackingOSCPort, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 70)
+                }
+                .disabled(!manager.trackingOSCEnabled)
+
+                Toggle("Send Head Tracker", isOn: $manager.trackingOSCSendHead)
+                    .disabled(!manager.trackingOSCEnabled)
+                    .help("Also send the head tracker message. Enable this if your avatar or OSC receiver expects a head tracker.")
+
+                Text("Default UDP port is 9000 (VRChat-style trackers). Enable Tracking to start sending; no packets are sent while tracking is off.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(manager.trackingOSCStatus)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.75))
             }
         }
     }
@@ -830,7 +873,7 @@ struct ContentView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.92))
 
-                    Text("This area is now only about macOS-wide publishing. Direct microphone control lives in Hardware with the rest of the device controls.")
+                    Text("This area is now only about macOS-wide publishing. Direct microphone control lives in Control Center with the rest of the device controls.")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.68))
 

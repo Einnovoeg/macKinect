@@ -35,15 +35,26 @@ enum PointCloudMerger {
     /// one using ICP registration. Falls back to centroid alignment if ICP
     /// fails, and to concatenation when fewer than two clouds are provided.
     static func mergeConsecutive(_ clouds: [PointCloud], useICP: Bool = true) throws -> PointCloud {
+        try mergeConsecutiveWithStatus(clouds, useICP: useICP).cloud
+    }
+
+    /// Same as `mergeConsecutive`, but also reports whether every frame after
+    /// the first was actually aligned by ICP. `registered` is false when ICP
+    /// was disabled or any frame fell back to centroid-only alignment.
+    static func mergeConsecutiveWithStatus(
+        _ clouds: [PointCloud],
+        useICP: Bool = true
+    ) throws -> (cloud: PointCloud, registered: Bool) {
         guard !clouds.isEmpty else {
-            return PointCloud(points: [])
+            return (PointCloud(points: []), false)
         }
 
         if clouds.count == 1 {
-            return clouds[0]
+            return (clouds[0], false)
         }
 
         var result = clouds[0]
+        var allRegistered = useICP
 
         for i in 1..<clouds.count {
             let next = clouds[i]
@@ -57,6 +68,7 @@ enum PointCloudMerger {
                 } else {
                     // ICP failed, fall back to centroid alignment
                     aligned = centroidAligned
+                    allRegistered = false
                 }
             } else {
                 aligned = alignToReference(cloud: next, reference: result)
@@ -65,7 +77,7 @@ enum PointCloudMerger {
             result.points.append(contentsOf: aligned.points)
         }
 
-        return result
+        return (result, allRegistered)
     }
 
     // MARK: - ICP Registration
@@ -83,6 +95,7 @@ enum PointCloudMerger {
         var finalIterations = 0
         var totalTransform = simd_double3x3(diagonal: simd_double3(1, 1, 1))
         var totalTranslation = simd_double3(0, 0, 0)
+        var appliedTransform = false
 
         for iteration in 0..<icpConfig.maxIterations {
             finalIterations = iteration + 1
@@ -125,10 +138,16 @@ enum PointCloudMerger {
                 currentCloud = transformCloud(currentCloud, rotation: rotation, translation: translation)
                 totalTransform = rotation * totalTransform
                 totalTranslation = rotation * totalTranslation + translation
+                appliedTransform = true
             } else {
                 break
             }
         }
+
+        // Fewer than three usable correspondences means no rigid transform was
+        // found. Report failure so the caller falls back to centroid alignment
+        // and does not label the session as registered.
+        guard appliedTransform else { return nil }
 
         return ICPRegistrationResult(
             transformed: currentCloud,
@@ -139,11 +158,16 @@ enum PointCloudMerger {
         )
     }
 
-    /// Compute optimal rigid transformation (R + t) using SVD.
+    /// Compute optimal rigid transformation (R + t) using the Kabsch
+    /// algorithm. H = sum(source * target^T) is decomposed with a 3x3 Jacobi
+    /// eigendecomposition so the result is a proper rotation (det(R) = +1).
     private static func computeRigidTransform(
         _ correspondences: [(source: simd_double3, target: simd_double3)]
     ) -> (rotation: simd_double3x3, translation: simd_double3)? {
 
+        // Three non-collinear point pairs are needed to determine a unique
+        // 3D rotation. Fewer pairs fall back to centroid alignment in runICP.
+        guard correspondences.count >= 3 else { return nil }
         let n = Double(correspondences.count)
 
         // Compute centroids
@@ -157,28 +181,74 @@ enum PointCloudMerger {
         srcCentroid /= n
         tgtCentroid /= n
 
-        // Compute cross-covariance matrix H
-        var H = simd_double3x3(0)
+        // H[row][column] = sum((source - srcCentroid)[row] * (target - tgtCentroid)[column])
+        var H = [[Double]](repeating: [0.0, 0.0, 0.0], count: 3)
         for c in correspondences {
-            let srcCentered = c.source - srcCentroid
-            let tgtCentered = c.target - tgtCentroid
-            H += simd_cross(tgtCentered, srcCentered).skewSymmetric
+            let sourceCentered = c.source - srcCentroid
+            let targetCentered = c.target - tgtCentroid
+            let src = [Double(sourceCentered.x), Double(sourceCentered.y), Double(sourceCentered.z)]
+            let tgt = [Double(targetCentered.x), Double(targetCentered.y), Double(targetCentered.z)]
+            for row in 0..<3 {
+                for column in 0..<3 {
+                    H[row][column] += src[row] * tgt[column]
+                }
+            }
         }
 
-        // SVD decomposition for optimal rotation
-        // Using the Procrustes problem solution: R = V * U^T
-        let Ht = H.transpose
-        let svdResult = svd3x3(H + Ht)
+        // Right singular vectors are the eigenvectors of H^T * H.
+        var covariance = [[Double]](repeating: [0.0, 0.0, 0.0], count: 3)
+        for row in 0..<3 {
+            for column in 0..<3 {
+                covariance[row][column] = (0..<3).reduce(0.0) { partial, index in
+                    partial + H[index][row] * H[index][column]
+                }
+            }
+        }
 
-        // Ensure proper rotation (det(R) = 1)
-        var R = svdResult.V.transpose * svdResult.U.transpose
+        let eigen = symmetricEigen3x3(covariance)
+        let order = [0, 1, 2].sorted { eigen.values[$0] > eigen.values[$1] }
+        let sortedVectors = order.map { index in
+            [eigen.vectors[0][index], eigen.vectors[1][index], eigen.vectors[2][index]]
+        }
+
+        // Left singular vectors are the normalized columns of H * V.
+        let v0 = simd_double3(sortedVectors[0][0], sortedVectors[0][1], sortedVectors[0][2])
+        let v1 = simd_double3(sortedVectors[1][0], sortedVectors[1][1], sortedVectors[1][2])
+        let v2 = simd_double3(sortedVectors[2][0], sortedVectors[2][1], sortedVectors[2][2])
+
+        func multiplyH(_ vector: simd_double3) -> simd_double3 {
+            simd_double3(
+                H[0][0] * vector.x + H[0][1] * vector.y + H[0][2] * vector.z,
+                H[1][0] * vector.x + H[1][1] * vector.y + H[1][2] * vector.z,
+                H[2][0] * vector.x + H[2][1] * vector.y + H[2][2] * vector.z
+            )
+        }
+
+        let b0 = multiplyH(v0)
+        let sigma0 = simd_length(b0)
+        guard sigma0 > 1e-9 else { return nil }
+        let u0 = b0 / sigma0
+
+        // Re-orthogonalize the second singular vector to avoid numerical drift.
+        let b1Raw = multiplyH(v1)
+        let b1 = b1Raw - u0 * simd_dot(b1Raw, u0)
+        let sigma1 = simd_length(b1)
+        guard sigma1 > 1e-9 else { return nil }
+        let u1 = b1 / sigma1
+        let u2 = simd_cross(u0, u1)
+
+        let V = simd_double3x3(columns: (v0, v1, v2))
+        let U = simd_double3x3(columns: (u0, u1, u2))
+
+        // Kabsch solution R = V * U^T. Flip the last axis if the raw
+        // decomposition contains a reflection instead of a rotation.
+        var R = V * U.transpose
         if R.determinant < 0 {
             let correction = simd_double3x3(diagonal: simd_double3(1, 1, -1))
-            R = svdResult.V.transpose * correction * svdResult.U.transpose
+            R = V * correction * U.transpose
         }
 
         let t = tgtCentroid - R * srcCentroid
-
         return (rotation: R, translation: t)
     }
 
@@ -248,8 +318,8 @@ private struct KDTree {
     struct Node {
         let point: simd_double3
         let axis: Int
-        let left: Int?
-        let right: Int?
+        var left: Int?
+        var right: Int?
     }
 
     let nodes: [Node]
@@ -265,32 +335,44 @@ private struct KDTree {
         let sorted = points.sorted { $0[axis] < $1[axis] }
         let median = sorted.count / 2
 
-        var nodes: [Node] = []
-        let currentIndex = nodes.count
-
+        // Child indices returned by the recursive calls are relative to the
+        // child array, so shift them by the child's position in this array.
         let leftPoints = Array(sorted[..<median])
         let rightPoints = Array(sorted[(median + 1)...])
-
         let leftNodes = build(points: leftPoints, depth: depth + 1)
         let rightNodes = build(points: rightPoints, depth: depth + 1)
 
-        let leftIndex = leftNodes.isEmpty ? nil : currentIndex + 1
-        let rightIndex = rightNodes.isEmpty ? nil : currentIndex + 1 + leftNodes.count
+        var nodes: [Node] = [
+            Node(point: sorted[median], axis: axis, left: nil, right: nil)
+        ]
+        nodes.reserveCapacity(1 + leftNodes.count + rightNodes.count)
 
-        nodes.append(Node(
-            point: sorted[median],
-            axis: axis,
-            left: leftIndex,
-            right: rightIndex
-        ))
-        nodes.append(contentsOf: leftNodes)
-        nodes.append(contentsOf: rightNodes)
+        if !leftNodes.isEmpty {
+            let leftStart = nodes.count
+            nodes[0].left = leftStart
+            nodes.append(contentsOf: leftNodes.map { shifted($0, by: leftStart) })
+        }
+        if !rightNodes.isEmpty {
+            let rightStart = nodes.count
+            nodes[0].right = rightStart
+            nodes.append(contentsOf: rightNodes.map { shifted($0, by: rightStart) })
+        }
 
         return nodes
     }
 
+    private static func shifted(_ node: Node, by offset: Int) -> Node {
+        Node(
+            point: node.point,
+            axis: node.axis,
+            left: node.left.map { $0 + offset },
+            right: node.right.map { $0 + offset }
+        )
+    }
+
     /// Find nearest point to query within threshold distance.
     func nearest(to query: simd_double3) -> (point: simd_double3, distance: Double)? {
+        guard !nodes.isEmpty else { return nil }
         return nearestRecursive(nodeIndex: 0, query: query, best: nil)
     }
 
@@ -299,7 +381,7 @@ private struct KDTree {
         query: simd_double3,
         best: (point: simd_double3, distance: Double)?
     ) -> (point: simd_double3, distance: Double)? {
-        guard nodeIndex < nodes.count else { return best }
+        guard nodeIndex >= 0, nodeIndex < nodes.count else { return best }
 
         let node = nodes[nodeIndex]
         let dist = simd_distance(query, node.point)
@@ -329,54 +411,69 @@ private struct KDTree {
     }
 }
 
-// MARK: - SIMD Extensions
+// MARK: - Symmetric 3x3 Eigendecomposition
 
-private extension simd_double3 {
-    var skewSymmetric: simd_double3x3 {
-        simd_double3x3(
-            simd_double3(0, -self.z, self.y),
-            simd_double3(self.z, 0, -self.x),
-            simd_double3(-self.y, self.x, 0)
-        )
+/// Jacobi eigendecomposition for a real symmetric 3x3 matrix. Returns the
+/// eigenvalues and a matrix whose columns are the matching orthonormal
+/// eigenvectors. The fixed 32 sweeps converge well past double precision for
+/// 3x3 matrices and avoid any NaN-producing normalization of zero vectors.
+private func symmetricEigen3x3(_ matrix: [[Double]]) -> (values: [Double], vectors: [[Double]]) {
+    var a = matrix
+    var v: [[Double]] = [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+
+    for _ in 0..<32 {
+        var p = 0
+        var q = 1
+        var maxOffDiagonal = abs(a[0][1])
+        if abs(a[0][2]) > maxOffDiagonal {
+            p = 0
+            q = 2
+            maxOffDiagonal = abs(a[0][2])
+        }
+        if abs(a[1][2]) > maxOffDiagonal {
+            p = 1
+            q = 2
+            maxOffDiagonal = abs(a[1][2])
+        }
+        if maxOffDiagonal < 1e-12 { break }
+
+        let app = a[p][p]
+        let aqq = a[q][q]
+        let apq = a[p][q]
+        let theta = (aqq - app) / (2.0 * apq)
+        let t: Double
+        if theta >= 0 {
+            t = 1.0 / (theta + (theta * theta + 1.0).squareRoot())
+        } else {
+            t = -1.0 / (-theta + (theta * theta + 1.0).squareRoot())
+        }
+        let c = 1.0 / (t * t + 1.0).squareRoot()
+        let s = t * c
+
+        for k in 0..<3 where k != p && k != q {
+            let akp = a[k][p]
+            let akq = a[k][q]
+            a[k][p] = c * akp - s * akq
+            a[p][k] = a[k][p]
+            a[k][q] = s * akp + c * akq
+            a[q][k] = a[k][q]
+        }
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
+        a[p][q] = 0.0
+        a[q][p] = 0.0
+
+        for k in 0..<3 {
+            let vkp = v[k][p]
+            let vkq = v[k][q]
+            v[k][p] = c * vkp - s * vkq
+            v[k][q] = s * vkp + c * vkq
+        }
     }
-}
 
-private func svd3x3(_ A: simd_double3x3) -> (U: simd_double3x3, S: simd_double3, V: simd_double3x3) {
-    // Simplified SVD for 3x3 using power iteration with deflation
-    // For full robustness, consider using a proper LAPACK binding
-    var U = simd_double3x3(diagonal: simd_double3(1, 1, 1))
-    var V = simd_double3x3(diagonal: simd_double3(1, 1, 1))
-    var S = simd_double3(
-        simd_length(A.columns.0),
-        simd_length(A.columns.1),
-        simd_length(A.columns.2)
-    )
-
-    // Power iteration (simplified)
-    let maxIter = 20
-    for _ in 0..<maxIter {
-        // Approximate singular vectors
-        let v0 = simd_normalize(A * A.columns.0)
-        let v1 = simd_normalize(A * A.columns.1)
-        let v2 = simd_normalize(A * A.columns.2)
-
-        V = simd_double3x3(columns: (v0, v1, v2))
-
-        let AV = A * V
-        U = simd_double3x3(
-            columns: (
-                simd_normalize(AV.columns.0),
-                simd_normalize(AV.columns.1),
-                simd_normalize(AV.columns.2)
-            )
-        )
-
-        S = simd_double3(
-            simd_length(AV.columns.0),
-            simd_length(AV.columns.1),
-            simd_length(AV.columns.2)
-        )
-    }
-
-    return (U, S, V)
+    return ([a[0][0], a[1][1], a[2][2]], v)
 }

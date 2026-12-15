@@ -20,7 +20,13 @@ enum PointCloudFormat: String, CaseIterable, Identifiable {
         }
     }
 
-    var fileExtension: String { "ply" }
+    var fileExtension: String {
+        switch self {
+        case .plyAscii, .plyBinary: return "ply"
+        case .obj: return "obj"
+        case .xyz: return "xyz"
+        }
+    }
 
     /// Some formats can carry per-vertex color. When color is missing, the
     /// exporter falls back to grayscale derived from depth.
@@ -152,6 +158,7 @@ final class KinectScanner {
         var pointClouds: [PointCloud] = []
         var latestFormat: PointCloudFormat = request.pointCloudFormat
         var merged: PointCloud = PointCloud(points: [])
+        var didRegister = false
 
         let count = max(1, request.frameCount)
         let interval = max(0.0, request.intervalSeconds)
@@ -184,9 +191,12 @@ final class KinectScanner {
 
         if request.runRegistration, pointClouds.count >= 2 {
             do {
-                merged = try PointCloudMerger.mergeConsecutive(pointClouds)
+                let outcome = try PointCloudMerger.mergeConsecutiveWithStatus(pointClouds)
+                merged = outcome.cloud
+                didRegister = outcome.registered
             } catch {
                 merged = PointCloud(points: pointClouds.flatMap { $0.points })
+                didRegister = false
             }
         } else {
             merged = PointCloud(points: pointClouds.flatMap { $0.points })
@@ -204,7 +214,7 @@ final class KinectScanner {
             createdAt: timestampForManifest(date: Date()),
             generation: generation,
             format: latestFormat.rawValue,
-            registered: request.runRegistration && pointClouds.count >= 2,
+            registered: didRegister,
             frames: frames,
             mergedPointCloud: mergedPath,
             mergedPointCount: merged.count
@@ -222,7 +232,7 @@ final class KinectScanner {
             totalPoints: totalPoints,
             mergedPointCount: merged.count,
             format: latestFormat,
-            registered: manifest.registered,
+            registered: didRegister,
             message: "Captured \(frames.count) frame(s) into \(sessionDir.lastPathComponent)."
         )
     }
@@ -245,8 +255,11 @@ final class KinectScanner {
         for entry in entries {
             let manifestURL = entry.appendingPathComponent("session.json")
             guard fileManager.fileExists(atPath: manifestURL.path) else { continue }
-            let mergedURL = entry.appendingPathComponent("merged.ply")
-            guard fileManager.fileExists(atPath: mergedURL.path) else { continue }
+            let mergedCandidates = ["merged.ply", "merged.obj", "merged.xyz"]
+                .map { entry.appendingPathComponent($0) }
+            guard let mergedURL = mergedCandidates.first(where: { fileManager.fileExists(atPath: $0.path) }) else {
+                continue
+            }
             let cloud = try loadPointCloud(from: mergedURL)
             combined.append(contentsOf: cloud.points)
         }
@@ -488,8 +501,100 @@ final class KinectScanner {
 
     private func loadPointCloud(from url: URL) throws -> PointCloud {
         let data = try Data(contentsOf: url)
+        switch url.pathExtension.lowercased() {
+        case "obj":
+            return parseDelimitedPoints(data, stripObjPrefix: true, normalizedColor: true)
+        case "xyz":
+            return parseDelimitedPoints(data, stripObjPrefix: false, normalizedColor: false)
+        default:
+            guard let text = String(data: data, encoding: .ascii) else { return PointCloud(points: []) }
+            if text.contains("format binary_little_endian") {
+                return parseBinaryLittleEndianPLY(data)
+            }
+            return try parseASCIIPLY(text)
+        }
+    }
+
+    /// Parse the simple `v x y z r g b` (OBJ) or `x y z r g b` (XYZ) text
+    /// layout written by this scanner. OBJ colors use normalized floats while
+    /// XYZ stores 0-255 byte values.
+    private func parseDelimitedPoints(_ data: Data, stripObjPrefix: Bool, normalizedColor: Bool) -> PointCloud {
         guard let text = String(data: data, encoding: .ascii) else { return PointCloud(points: []) }
-        return try parseASCIIPLY(text)
+        var points: [PointCloud.Point] = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            var tokens = line.split(separator: " ", omittingEmptySubsequences: true)
+            if stripObjPrefix {
+                guard let first = tokens.first, first == "v", tokens.count >= 7 else { continue }
+                tokens.removeFirst()
+            }
+            guard tokens.count >= 6,
+                  let x = Double(tokens[0]),
+                  let y = Double(tokens[1]),
+                  let z = Double(tokens[2]),
+                  let rValue = Double(tokens[3]),
+                  let gValue = Double(tokens[4]),
+                  let bValue = Double(tokens[5]) else { continue }
+            let colorScale = normalizedColor ? 255.0 : 1.0
+            func byte(_ value: Double) -> UInt8 {
+                UInt8(min(255.0, max(0.0, (value * colorScale).rounded())))
+            }
+            points.append(PointCloud.Point(x: x, y: y, z: z, r: byte(rValue), g: byte(gValue), b: byte(bValue)))
+        }
+        return PointCloud(points: points)
+    }
+
+    /// Parse the binary little-endian PLY layout emitted by `writePLYBinary`:
+    /// three float32 coordinates followed by three uint8 color channels.
+    private func parseBinaryLittleEndianPLY(_ data: Data) -> PointCloud {
+        let marker = Data("end_header\n".utf8)
+        guard let markerRange = data.range(of: marker) else { return PointCloud(points: []) }
+        let headerData = data[data.startIndex..<markerRange.lowerBound]
+        guard let header = String(data: headerData, encoding: .ascii) else { return PointCloud(points: []) }
+
+        var vertexCount = 0
+        var properties: [(type: String, name: String)] = []
+        for line in header.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            if parts.count >= 3, parts[0] == "element", parts[1] == "vertex", let count = Int(parts[2]) {
+                vertexCount = count
+            } else if parts.count >= 3, parts[0] == "property" {
+                properties.append((String(parts[1]), String(parts[2])))
+            }
+        }
+
+        let expectedNames = ["x", "y", "z", "red", "green", "blue"]
+        let expectedTypes = ["float", "float", "float", "uchar", "uchar", "uchar"]
+        guard vertexCount >= 0,
+              properties.map({ $0.name }) == expectedNames,
+              properties.map({ $0.type }) == expectedTypes else {
+            return PointCloud(points: [])
+        }
+
+        let recordSize = 15
+        let body = data[markerRange.upperBound...]
+        guard body.count >= vertexCount * recordSize else { return PointCloud(points: []) }
+        let bytes = [UInt8](body)
+        var points: [PointCloud.Point] = []
+        points.reserveCapacity(vertexCount)
+        for index in 0..<vertexCount {
+            let base = index * recordSize
+            func float32(at offset: Int) -> Float {
+                var bits: UInt32 = 0
+                for byteIndex in 0..<4 {
+                    bits |= UInt32(bytes[base + offset + byteIndex]) << UInt32(byteIndex * 8)
+                }
+                return Float(bitPattern: bits)
+            }
+            points.append(PointCloud.Point(
+                x: Double(float32(at: 0)),
+                y: Double(float32(at: 4)),
+                z: Double(float32(at: 8)),
+                r: bytes[base + 12],
+                g: bytes[base + 13],
+                b: bytes[base + 14]
+            ))
+        }
+        return PointCloud(points: points)
     }
 
     func parseASCIIPLY(_ text: String) throws -> PointCloud {
@@ -559,8 +664,15 @@ final class KinectScanner {
     private func makeSessionDirectory() throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let dir = captureRoot.appendingPathComponent(formatter.string(from: Date()), isDirectory: true)
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let stamp = formatter.string(from: Date())
+        var dir = captureRoot.appendingPathComponent(stamp, isDirectory: true)
+        if FileManager.default.fileExists(atPath: dir.path) {
+            dir = captureRoot.appendingPathComponent(
+                "\(stamp)-\(UUID().uuidString.prefix(8).lowercased())",
+                isDirectory: true
+            )
+        }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

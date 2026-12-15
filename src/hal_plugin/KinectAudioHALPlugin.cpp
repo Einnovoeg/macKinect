@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include <os/log.h>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <sys/time.h>
 
@@ -74,6 +76,16 @@ std::atomic<std::uint64_t> gMicSilentReadCount{0};
 freenect_context *gMicContext = nullptr;
 freenect_device *gMicDevice = nullptr;
 std::thread gMicEventThread;
+
+// StartIO/StopIO are serialized by gMicControlMutex. All libfreenect capture
+// state and the retry thread are mutated under gMicLifecycleMutex. The retry
+// worker waits on gMicRetryMutex so StopIO can wake and join it cleanly.
+std::mutex gMicControlMutex;
+std::mutex gMicLifecycleMutex;
+std::mutex gMicRetryMutex;
+std::condition_variable gMicRetryCV;
+bool gMicRetryStop = false;
+std::thread gMicRetryThread;
 #endif
 
 UInt32 ChannelCountForMode(MicRoutingMode mode) {
@@ -445,7 +457,7 @@ void MicEventLoop() {
   }
 }
 
-bool StartKinectMicCapture() {
+bool StartKinectMicCaptureLocked() {
   if (gMicCaptureRunning.load(std::memory_order_acquire)) {
     return gMicCaptureReady.load(std::memory_order_acquire);
   }
@@ -558,7 +570,7 @@ bool StartKinectMicCapture() {
   return true;
 }
 
-void StopKinectMicCapture() {
+void StopKinectMicCaptureLocked() {
   gMicCaptureRunning.store(false, std::memory_order_release);
   if (gMicEventThread.joinable()) {
     gMicEventThread.join();
@@ -588,6 +600,71 @@ void StopKinectMicCapture() {
                 static_cast<unsigned long long>(gMicSilentReadCount.load(std::memory_order_relaxed)));
   }
   gMicCaptureReady.store(false, std::memory_order_release);
+}
+
+// Retries capture every 2 seconds while an IO client is attached. This lets
+// the HAL recover when the app holds the Kinect at the first StartIO and then
+// releases it later, without restarting coreaudiod or the client app.
+void MicRetryLoop() {
+  std::unique_lock<std::mutex> retry_lock(gMicRetryMutex);
+  while (!gMicRetryStop) {
+    const bool stopping = gMicRetryCV.wait_for(
+        retry_lock, std::chrono::seconds(2), [] { return gMicRetryStop; });
+    if (stopping || gMicRetryStop) {
+      break;
+    }
+    retry_lock.unlock();
+    if (gRunningIOClients.load(std::memory_order_acquire) > 0) {
+      std::lock_guard<std::mutex> lifecycle_lock(gMicLifecycleMutex);
+      if (gRunningIOClients.load(std::memory_order_acquire) > 0 &&
+          !gMicCaptureReady.load(std::memory_order_acquire)) {
+        StartKinectMicCaptureLocked();
+      }
+    }
+    retry_lock.lock();
+  }
+}
+
+void EnsureMicRetryThread() {
+  std::lock_guard<std::mutex> lock(gMicRetryMutex);
+  if (gMicRetryThread.joinable()) {
+    return;
+  }
+  gMicRetryStop = false;
+  gMicRetryThread = std::thread(MicRetryLoop);
+}
+
+void StopMicRetryThread() {
+  std::thread thread_to_join;
+  {
+    std::lock_guard<std::mutex> lock(gMicRetryMutex);
+    gMicRetryStop = true;
+    thread_to_join = std::move(gMicRetryThread);
+  }
+  gMicRetryCV.notify_all();
+  if (thread_to_join.joinable()) {
+    thread_to_join.join();
+  }
+}
+
+bool StartKinectMicCapture() {
+  std::lock_guard<std::mutex> control_lock(gMicControlMutex);
+  bool ready = false;
+  {
+    std::lock_guard<std::mutex> lifecycle_lock(gMicLifecycleMutex);
+    ready = StartKinectMicCaptureLocked();
+  }
+  if (!ready && gRunningIOClients.load(std::memory_order_acquire) > 0) {
+    EnsureMicRetryThread();
+  }
+  return ready;
+}
+
+void StopKinectMicCapture() {
+  std::lock_guard<std::mutex> control_lock(gMicControlMutex);
+  StopMicRetryThread();
+  std::lock_guard<std::mutex> lifecycle_lock(gMicLifecycleMutex);
+  StopKinectMicCaptureLocked();
 }
 #endif
 
@@ -1301,14 +1378,11 @@ OSStatus STDMETHODCALLTYPE DriverStartIO(AudioServerPlugInDriverRef, AudioObject
     capture_ready = StartKinectMicCapture();
   }
   if (!capture_ready) {
-    if (gLog != nullptr) {
-      os_log_error(gLog, "HAL StartIO: capture not ready, providing silence until Kinect is released from app.");
-    }
     // Keep IO running with silence instead of failing, so System Settings and OBS can select the mic.
-    // When the Kinect is released from the app, the next IO cycle will pick up real audio.
+    // StartKinectMicCapture() started a background retry thread; audio resumes once the Kinect is free.
     if (gLog != nullptr) {
-      os_log_info(gLog, "HAL StartIO clients=%u ready=%{public}s (silence)", static_cast<unsigned>(previous + 1),
-                  capture_ready ? "true" : "false");
+      os_log_info(gLog, "HAL StartIO clients=%u capturing=false (silence; background retry active)",
+                  static_cast<unsigned>(previous + 1));
     }
     return noErr;
   }

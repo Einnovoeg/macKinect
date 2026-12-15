@@ -534,8 +534,29 @@ final class KinectManager: ObservableObject {
             trackingService.reset()
             trackingResult = .empty
             trackingStatus = VisionTrackingResult.empty.message
+            oscTrackerSender.stop()
+            trackingOSCStatus = trackingOSCEnabled ? "OSC export standby: enable tracking to send" : "OSC export off"
         } else {
             trackingStatus = "Waiting for RGB frame"
+            trackingOSCStatus = trackingOSCEnabled ? "OSC export on: waiting for trackers" : "OSC export off"
+        }
+    }
+
+    /// Enable or disable VRChat-style OSC tracker export. Sends only happen
+    /// after Vision produces tracker poses, so enabling this never starts
+    /// network traffic while tracking is off.
+    func setTrackingOSCEnabled(_ value: Bool) {
+        trackingOSCEnabled = value
+        if value {
+            let host = trackingOSCHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trackingEnabled {
+                trackingOSCStatus = host.isEmpty ? "OSC on: enter a target host" : "OSC export on: waiting for trackers"
+            } else {
+                trackingOSCStatus = "OSC export standby: enable tracking to send"
+            }
+        } else {
+            oscTrackerSender.stop()
+            trackingOSCStatus = "OSC export off"
         }
     }
 
@@ -547,7 +568,7 @@ final class KinectManager: ObservableObject {
         let generation = currentDevice?.generation ?? 1
 
         let depthFrame: TrackingDepthFrame?
-        if let depthData, width > 0, height > 0 {
+        if trackingDepthFusionEnabled, let depthData, width > 0, height > 0 {
             depthFrame = TrackingDepthFrame(data: depthData, width: width, height: height, generation: generation)
         } else {
             depthFrame = nil
@@ -571,8 +592,30 @@ final class KinectManager: ObservableObject {
                 guard let self, self.trackingEnabled else { return }
                 self.trackingResult = result
                 self.trackingStatus = result.summary
+                self.publishTrackersOverOSCIfEnabled(result)
             }
         }
+    }
+
+    private func publishTrackersOverOSCIfEnabled(_ result: VisionTrackingResult) {
+        guard trackingOSCEnabled else { return }
+        let host = trackingOSCHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, trackingOSCPort >= 1, trackingOSCPort <= 65535 else {
+            trackingOSCStatus = "OSC on: enter a valid host and port (1-65535)"
+            return
+        }
+        let port = UInt16(trackingOSCPort)
+        guard !result.trackers.isEmpty else {
+            trackingOSCStatus = "OSC on: waiting for body trackers"
+            return
+        }
+        oscTrackerSender.sendTrackers(
+            result.trackers,
+            host: host,
+            port: port,
+            sendHead: trackingOSCSendHead
+        )
+        trackingOSCStatus = "OSC: sent \(result.trackers.count) tracker(s) to \(host):\(port)"
     }
 
     func setAudioEnabled(_ value: Bool) {
@@ -654,10 +697,17 @@ final class KinectManager: ObservableObject {
         let selectedMicMode = systemMicMode.rawValue
         let shouldRestartAudio = systemAudioHalInstalled || systemMicPublished
         let shouldRestartCameraServices = systemCameraDalInstalled || systemCameraPublished
+        let signingInfo = Self.currentCodeSigningInfo(bundlePath: Bundle.main.bundlePath)
+        let isAdHoc = signingInfo?.isAdHoc == true || signingInfo?.authority == nil
+        let installScope: SystemIntegrationInstallScope = isAdHoc ? .user : .system
+        let preferencesPath = isAdHoc
+            ? NSHomeDirectory() + "/Library/Preferences/com.mackinect.integration.plist"
+            : self.systemIntegrationPreferencesPlistPath
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Self.runSystemIntegrationPreferenceSync(
-                preferencesPlistPath: self.systemIntegrationPreferencesPlistPath,
+                preferencesPlistPath: preferencesPath,
+                installScope: installScope,
                 systemCameraStreamValue: selectedCameraStream,
                 systemMicModeValue: selectedMicMode,
                 restartAudioServices: shouldRestartAudio,
@@ -813,15 +863,18 @@ final class KinectManager: ObservableObject {
         // System-domain HAL/DAL still prefer Apple identities (macOS 12.3+ ignores ad-hoc in /Library),
         // but user-domain (~/Library) is attempted and OBS Virtual Camera remains reliable.
         let isAdHoc = signingInfo?.isAdHoc == true || signingInfo?.authority == nil
+        let installScope: SystemIntegrationInstallScope = isAdHoc ? .user : .system
         if isAdHoc {
-            trace("system", "Ad-hoc build — will attempt user-domain install and offer OBS fallback.")
+            trace("system", "Ad-hoc build — installing HAL/DAL into ~/Library and offering OBS fallback.")
         }
 
         systemIntegrationInstallInProgress = true
         if hasBundledSystemExtension && cameraExtensionActivationFailureReason == nil {
             systemIntegrationInstallResult = "Installing audio HAL and preparing camera extension activation..."
         } else if includeCameraDal {
-            systemIntegrationInstallResult = "Installing system integration components..."
+            systemIntegrationInstallResult = isAdHoc
+                ? "Installing user-domain audio HAL and camera DAL fallback..."
+                : "Installing system integration components..."
         } else {
             systemIntegrationInstallResult = "Installing audio HAL only (no bundled camera integration found in app package)..."
         }
@@ -833,7 +886,7 @@ final class KinectManager: ObservableObject {
                 appFrameworksPath: appFrameworksPath,
                 firmwareSourcePath: firmwareSourcePath,
                 codesignIdentity: signingInfo?.authority ?? "-",
-                preferencesPlistPath: self.systemIntegrationPreferencesPlistPath,
+                installScope: installScope,
                 systemCameraStreamValue: self.systemCameraStreamType.rawValue,
                 systemMicModeValue: self.systemMicMode.rawValue
             )
@@ -901,8 +954,14 @@ final class KinectManager: ObservableObject {
         let bundledCameraDalAvailable = fileManager.fileExists(atPath: bundledCameraDalPath)
         let bundledCameraExtensionAvailable = fileManager.fileExists(atPath: bundledCameraExtensionPath)
         // Check both system and user domains for ad-hoc installs (1.1.1: user-domain fallback)
-        let installedAudioHalAvailable = fileManager.fileExists(atPath: systemAudioHalPath) || fileManager.fileExists(atPath: userAudioHalPath)
-        let installedCameraPluginAvailable = fileManager.fileExists(atPath: systemCameraPluginPath) || fileManager.fileExists(atPath: userCameraDalPath)
+        let installedAudioHalPath = fileManager.fileExists(atPath: systemAudioHalPath)
+            ? systemAudioHalPath
+            : (fileManager.fileExists(atPath: userAudioHalPath) ? userAudioHalPath : nil)
+        let installedCameraPluginPath = fileManager.fileExists(atPath: systemCameraPluginPath)
+            ? systemCameraPluginPath
+            : (fileManager.fileExists(atPath: userCameraDalPath) ? userCameraDalPath : nil)
+        let installedAudioHalAvailable = installedAudioHalPath != nil
+        let installedCameraPluginAvailable = installedCameraPluginPath != nil
         let cameraExtensionState = Self.currentSystemExtensionState(identifier: systemCameraExtensionIdentifier)
         let cameraExtensionActivationFailureReason = bundledCameraExtensionAvailable
             ? Self.cameraExtensionActivationFailureReason(
@@ -911,18 +970,18 @@ final class KinectManager: ObservableObject {
             )
             : nil
         let appSigningInfo = Self.currentCodeSigningInfo(bundlePath: Bundle.main.bundlePath)
-        let audioHalSignatureIssue = installedAudioHalAvailable
-            ? Self.installedBundleSigningIssue(
-                bundlePath: systemAudioHalPath,
+        let audioHalSignatureIssue = installedAudioHalPath.flatMap { installedPath in
+            Self.installedBundleSigningIssue(
+                bundlePath: installedPath,
                 expectedTeamIdentifier: appSigningInfo?.teamIdentifier
             )
-            : nil
-        let cameraDalSignatureIssue = installedCameraPluginAvailable
-            ? Self.installedBundleSigningIssue(
-                bundlePath: systemCameraPluginPath,
+        }
+        let cameraDalSignatureIssue = installedCameraPluginPath.flatMap { installedPath in
+            Self.installedBundleSigningIssue(
+                bundlePath: installedPath,
                 expectedTeamIdentifier: appSigningInfo?.teamIdentifier
             )
-            : nil
+        }
 
         systemAudioHalInstalled = installedAudioHalAvailable
         systemCameraDalInstalled = installedCameraPluginAvailable
@@ -1225,6 +1284,14 @@ final class KinectManager: ObservableObject {
     private struct PrivilegedInstallResult {
         let success: Bool
         let message: String
+    }
+
+    /// Signed builds install into /Library with an administrator prompt.
+    /// Ad-hoc builds install into the current user's ~/Library instead so the
+    /// flow never needs privileges and never leaves root-owned files in a home.
+    private enum SystemIntegrationInstallScope {
+        case system
+        case user
     }
 
     private struct BundleCodeSigningInfo {
@@ -1764,13 +1831,26 @@ final class KinectManager: ObservableObject {
         appFrameworksPath: String?,
         firmwareSourcePath: String?,
         codesignIdentity: String,
-        preferencesPlistPath: String,
+        installScope: SystemIntegrationInstallScope,
         systemCameraStreamValue: Int,
         systemMicModeValue: Int
     ) -> PrivilegedInstallResult {
         var commands: [String] = []
         let effectiveCodesignIdentity = codesignIdentity.isEmpty ? "-" : codesignIdentity
-        let systemHalPath = "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
+        let destinationHalPath: String
+        let destinationDalPath: String
+        let destinationPreferencesPath: String
+        switch installScope {
+        case .system:
+            destinationHalPath = "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
+            destinationDalPath = "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
+            destinationPreferencesPath = "/Library/Preferences/com.mackinect.integration.plist"
+        case .user:
+            let home = NSHomeDirectory()
+            destinationHalPath = home + "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
+            destinationDalPath = home + "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
+            destinationPreferencesPath = home + "/Library/Preferences/com.mackinect.integration.plist"
+        }
 
         // Use mktemp-created staging directories inside the privileged shell so
         // the install does not rely on predictable /tmp paths that another
@@ -1831,12 +1911,11 @@ done
         commands.append(halLibraryFixupScript)
         commands.append("/usr/bin/codesign --force --deep --sign \(shellQuote(effectiveCodesignIdentity)) --timestamp=none \"$STAGED_HAL\"")
         commands.append("/usr/bin/codesign --verify --verbose=2 --deep \"$STAGED_HAL\"")
-        commands.append("/bin/rm -rf \(shellQuote(systemHalPath))")
-        commands.append("/usr/bin/ditto \"$STAGED_HAL\" \(shellQuote(systemHalPath))")
+        commands.append("/bin/mkdir -p \(shellQuote((destinationHalPath as NSString).deletingLastPathComponent))")
+        commands.append("/bin/rm -rf \(shellQuote(destinationHalPath))")
+        commands.append("/usr/bin/ditto \"$STAGED_HAL\" \(shellQuote(destinationHalPath))")
 
         if let cameraDalSourcePath {
-            let systemDalPath = "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
-
             commands.append("STAGED_DAL_ROOT=$(/usr/bin/mktemp -d \"${STAGED_TMP_BASE%/}/KinectCameraDAL-install.XXXXXX\")")
             commands.append("STAGED_DAL_PLUGIN=\"$STAGED_DAL_ROOT/KinectCameraDAL.plugin\"")
             commands.append("STAGED_DAL_FRAMEWORKS=\"$STAGED_DAL_PLUGIN/Contents/Frameworks\"")
@@ -1882,25 +1961,42 @@ done
             commands.append(dalLibraryFixupScript)
             commands.append("/usr/bin/codesign --force --deep --sign \(shellQuote(effectiveCodesignIdentity)) --timestamp=none \"$STAGED_DAL_PLUGIN\"")
             commands.append("/usr/bin/codesign --verify --verbose=2 --deep \"$STAGED_DAL_PLUGIN\"")
-            commands.append("/bin/rm -rf \(shellQuote(systemDalPath))")
-            commands.append("/usr/bin/ditto \"$STAGED_DAL_PLUGIN\" \(shellQuote(systemDalPath))")
+            commands.append("/bin/mkdir -p \(shellQuote((destinationDalPath as NSString).deletingLastPathComponent))")
+            commands.append("/bin/rm -rf \(shellQuote(destinationDalPath))")
+            commands.append("/usr/bin/ditto \"$STAGED_DAL_PLUGIN\" \(shellQuote(destinationDalPath))")
         }
 
-        commands.append("/usr/bin/defaults write \(shellQuote(preferencesPlistPath)) SystemCameraStream -int \(systemCameraStreamValue)")
-        commands.append("/usr/bin/defaults write \(shellQuote(preferencesPlistPath)) SystemMicrophoneMode -int \(systemMicModeValue)")
+        commands.append("/bin/mkdir -p \(shellQuote((destinationPreferencesPath as NSString).deletingLastPathComponent))")
+        commands.append("/usr/bin/defaults write \(shellQuote(destinationPreferencesPath)) SystemCameraStream -int \(systemCameraStreamValue)")
+        commands.append("/usr/bin/defaults write \(shellQuote(destinationPreferencesPath)) SystemMicrophoneMode -int \(systemMicModeValue)")
         commands.append("/usr/bin/killall coreaudiod >/dev/null 2>&1 || true")
         commands.append("/usr/bin/killall VDCAssistant AppleCameraAssistant >/dev/null 2>&1 || true")
-        return runPrivilegedShellCommand(commands: commands, successMessage: "System integration installed. You can now enable system publish.")
+
+        switch installScope {
+        case .system:
+            return runPrivilegedShellCommand(
+                commands: commands,
+                successMessage: "System integration installed. You can now enable system publish."
+            )
+        case .user:
+            return runUserShellCommand(
+                commands: commands,
+                successMessage: "User-domain integration installed in ~/Library. Log out or restart if CoreAudio does not load it; ad-hoc bundles may still be ignored by macOS, so use OBS Virtual Camera as the reliable camera fallback."
+            )
+        }
     }
 
     private static func runSystemIntegrationPreferenceSync(
         preferencesPlistPath: String,
+        installScope: SystemIntegrationInstallScope,
         systemCameraStreamValue: Int,
         systemMicModeValue: Int,
         restartAudioServices: Bool,
         restartCameraServices: Bool
     ) -> PrivilegedInstallResult {
+        let preferencesDirectory = (preferencesPlistPath as NSString).deletingLastPathComponent
         var commands: [String] = [
+            "/bin/mkdir -p \(shellQuote(preferencesDirectory))",
             "/usr/bin/defaults write \(shellQuote(preferencesPlistPath)) SystemCameraStream -int \(systemCameraStreamValue)",
             "/usr/bin/defaults write \(shellQuote(preferencesPlistPath)) SystemMicrophoneMode -int \(systemMicModeValue)"
         ]
@@ -1910,7 +2006,18 @@ done
         if restartCameraServices {
             commands.append("/usr/bin/killall VDCAssistant AppleCameraAssistant >/dev/null 2>&1 || true")
         }
-        return runPrivilegedShellCommand(commands: commands, successMessage: "Shared system camera/microphone settings applied.")
+        switch installScope {
+        case .system:
+            return runPrivilegedShellCommand(
+                commands: commands,
+                successMessage: "Shared system camera/microphone settings applied."
+            )
+        case .user:
+            return runUserShellCommand(
+                commands: commands,
+                successMessage: "User-domain settings applied in ~/Library/Preferences. Log out or restart if the HAL does not pick them up."
+            )
+        }
     }
 
     /// Centralize privileged shell execution so install and preference-sync
@@ -1940,6 +2047,37 @@ done
             return PrivilegedInstallResult(success: false, message: "Install failed: \(message)")
         }
 
+        return PrivilegedInstallResult(success: true, message: successMessage)
+    }
+
+    /// Run a non-privileged install script for user-domain (~/Library) installs.
+    private static func runUserShellCommand(
+        commands: [String],
+        successMessage: String
+    ) -> PrivilegedInstallResult {
+        let shellCommand = "PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; set -eu; umask 022; " + commands.joined(separator: "; ")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", shellCommand]
+
+        let outputPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = outputPipe
+
+        do {
+            try process.run()
+        } catch {
+            return PrivilegedInstallResult(success: false, message: "Install failed: \(error.localizedDescription)")
+        }
+
+        let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let output = String(data: outputData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail = output.isEmpty ? "exit code \(process.terminationStatus)" : output
+            return PrivilegedInstallResult(success: false, message: "Install failed: \(detail)")
+        }
         return PrivilegedInstallResult(success: true, message: successMessage)
     }
 
@@ -1974,8 +2112,7 @@ done
 
     func captureStillImage(_ image: CGImage, streamType: KinectStreamType) {
         do {
-            let captureDir = captureRootDirectory().appendingPathComponent(Self.captureTimestamp(), isDirectory: true)
-            try FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true)
+            let captureDir = try makeCaptureDirectory()
 
             let fileName = "still-\(streamType.fileNameComponent).\(stillImageFormat.fileExtension)"
             let fileURL = captureDir.appendingPathComponent(fileName)
@@ -1999,8 +2136,7 @@ done
         }
 
         do {
-            let captureDir = captureRootDirectory().appendingPathComponent(Self.captureTimestamp(), isDirectory: true)
-            try FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true)
+            let captureDir = try makeCaptureDirectory()
 
             let fileURL = captureDir.appendingPathComponent("video-\(streamType.fileNameComponent).mov")
             let recorder = try PreviewMovieRecorder(
@@ -2134,13 +2270,12 @@ done
         let expectedDepthBytes = pixelCount * MemoryLayout<UInt16>.size
         let expectedIrBytes = pixelCount
 
-        let captureDir = captureRootDirectory().appendingPathComponent(Self.captureTimestamp(), isDirectory: true)
         scannerBusy = true
         status = "Capturing 3D scan..."
 
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                try FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true)
+                let captureDir = try self.makeCaptureDirectory()
 
                 var wroteColor = false
                 var wroteDepth = false
@@ -2190,6 +2325,23 @@ done
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Pictures", isDirectory: true)
             .appendingPathComponent("KinectCaptures", isDirectory: true)
+    }
+
+    /// Create a fresh capture directory. The timestamp includes milliseconds
+    /// and a short UUID suffix on collision so rapid stills, videos, or scans
+    /// never overwrite each other.
+    private func makeCaptureDirectory() throws -> URL {
+        let root = captureRootDirectory()
+        let stamp = Self.captureTimestamp()
+        var directory = root.appendingPathComponent(stamp, isDirectory: true)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            directory = root.appendingPathComponent(
+                "\(stamp)-\(UUID().uuidString.prefix(8).lowercased())",
+                isDirectory: true
+            )
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     private func writeColorPPM(_ data: Data, width: Int, height: Int, to url: URL) throws {
@@ -2326,7 +2478,7 @@ done
     private static func captureTimestamp() -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         return formatter.string(from: Date())
     }
 

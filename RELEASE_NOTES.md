@@ -2,7 +2,19 @@
 
 ## macKinect 2.0
 
-Release date: 2026-09-07
+Release date: 2026-12-15
+
+### Bug fixes in this rebuilt release
+
+- Fixed ICP point cloud registration: KD-tree child indices now use global node positions, and rigid transforms use a proper Kabsch SVD with rank guards. Large point clouds no longer recurse out of bounds.
+- Fixed scanner exports and session loading: OBJ and XYZ files use the right extension, merged sessions load any supported format, binary little-endian PLY is readable, and `registered` only reports success when registration succeeds.
+- Wired OSC tracker export end to end: the Tracking workspace now has host, port, head-tracker, depth-fusion and estimated-tracker controls, and packets are sent only while tracking and OSC export are enabled.
+- Fixed capture folder collisions with millisecond timestamps and UUID suffixes.
+- Fixed Kinect v1 stability: motor subdevice is not selected, stream switching is atomic, and stale video frames are cleared when switching between RGB and IR.
+- Fixed the audio HAL so it retries capture in the background when the Kinect is busy at first `StartIO`, instead of staying silent until coreaudiod restarts.
+- Fixed ad hoc installs: both the app and `install-system-integration.sh` install into `~/Library` without sudo, while signed builds use `/Library` with sudo. Signature checks validate the path that actually exists.
+- Corrected the System tab microphone note to point at Control Center.
+- Release packaging writes bare asset filenames into the SHA256 checksum file so it verifies directly in the downloads folder.
 
 ### Highlights
 
@@ -23,9 +35,20 @@ Release date: 2026-09-07
 
 ### Verification summary
 
-- `swiftc -parse` and `clang -fsyntax-only` clean for modified files
-- `CMake` configure `MacOSX26.5.sdk` + `arm64` + `Ninja` → build + `fixup_bundle` verified
-- Window captures confirm no clipping; OBS scene file has 1920×1080 centered source
+- Built and packaged on a GitHub-hosted macOS 26 (Apple Silicon) runner with the project's `package-app.sh` script.
+- The packaged ZIP, DMG and SHA256 checksum are attached to this release.
+- Real Kinect hardware, camera extension approval, microphone capture and OSC receivers still need validation on physical devices.
+
+### Known limitations
+
+- Camera Extension activation needs a valid Apple Developer identity, provisioning profile and user approval; use OBS Virtual Camera as the reliable camera path until the extension is active.
+- Ad hoc signed DAL/HAL bundles may be ignored by macOS even when installed in `~/Library`.
+- Kinect v1 audio requires a user-supplied `audios.bin`; Kinect v2 audio is not implemented.
+- Kinect v1 motor and LED controls are disabled because the libfreenect/libusb path can crash.
+- Tracking uses Apple Vision on RGB with optional depth fusion and estimated trackers; it is not a native Kinect skeleton and OSC export needs real-receiver testing.
+- Scan registration is experimental and needs tuning on real scans.
+- Release assets are ad hoc signed unless built with a signing identity and are not notarized; the optional `.pkg` is unsigned unless `MACOS_PKG_SIGN_IDENTITY` is set.
+- Help is wanted: please report hardware results, macOS version, `--integration-status` output and any bugs via GitHub issues or pull requests.
 
 ---
 
@@ -52,7 +75,7 @@ Release date: 2026-09-03
 - Enabled image controls (Mirror, Exposure, White Balance, Near Mode, IR Brightness) for both v1 and v2
 - Added Vision tracking pipeline + `KinectScanner`/`TrackingService`/`OSCTrackerSender` modules
 - Added coordinator/security comments in `KinectManager.swift` and `ContentView.swift`
-- Centralized reusable libs to `/Volumes/Mac Stick/Library/kinect-deps` (symlinked, gitignored)
+- Centralized reusable dependencies in a shared local directory outside the repository (linked, gitignored)
 - Rewrote `README.md` / `DEPENDENCIES.md` for centralized-deps and ICP; updated `.gitignore`
 
 ### Known limitations

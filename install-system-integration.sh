@@ -30,15 +30,12 @@ if [[ ! -d "${HAL_SRC}" && -d "${APP_BUNDLE}/Contents/PlugIns/HAL/KinectAudioHAL
   HAL_SRC="${APP_BUNDLE}/Contents/PlugIns/HAL/KinectAudioHAL.driver"
 fi
 
-HAL_DST="/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
 DAL_SRC="${APP_BUNDLE}/Contents/PlugIns/DAL/KinectCameraDAL.plugin"
 if [[ ! -d "${DAL_SRC}" && -d "${BUILD_DIR}/KinectCameraDAL.plugin" ]]; then
   DAL_SRC="${BUILD_DIR}/KinectCameraDAL.plugin"
 fi
-DAL_DST="/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
 APP_FRAMEWORKS_DIR="${APP_BUNDLE}/Contents/Frameworks"
 APP_FIRMWARE_PATH="${APP_BUNDLE}/Contents/Resources/libfreenect/audios.bin"
-INTEGRATION_PREFS_PATH="/Library/Preferences/com.mackinect.integration.plist"
 SYSTEM_CAMERA_STREAM="$(
   /usr/bin/defaults read com.mackinect.integration SystemCameraStream 2>/dev/null || echo 0
 )"
@@ -46,11 +43,13 @@ SYSTEM_MIC_MODE="$(
   /usr/bin/defaults read com.mackinect.integration SystemMicrophoneMode 2>/dev/null || echo 0
 )"
 CODESIGN_IDENTITY="-"
+IS_ADHOC=1
 
 if [[ -d "${APP_BUNDLE}" ]]; then
   APP_AUTHORITY="$(/usr/bin/codesign -dv --verbose=2 "${APP_BUNDLE}" 2>&1 | /usr/bin/awk -F= '/^Authority=/{print $2; exit}')"
   if [[ -n "${APP_AUTHORITY}" ]]; then
     CODESIGN_IDENTITY="${APP_AUTHORITY}"
+    IS_ADHOC=0
   fi
 fi
 
@@ -58,6 +57,7 @@ if [[ "${CODESIGN_IDENTITY}" == "-" && -d "${HAL_SRC}" ]]; then
   HAL_AUTHORITY="$(/usr/bin/codesign -dv --verbose=2 "${HAL_SRC}" 2>&1 | /usr/bin/awk -F= '/^Authority=/{print $2; exit}')"
   if [[ -n "${HAL_AUTHORITY}" ]]; then
     CODESIGN_IDENTITY="${HAL_AUTHORITY}"
+    IS_ADHOC=0
   fi
 fi
 
@@ -66,7 +66,23 @@ if [[ -t 0 && -t 1 ]]; then
   CAN_PROMPT_SUDO=1
 fi
 
-run_privileged() {
+# Ad-hoc builds install into the current user's ~/Library, matching the app's
+# Install Integration flow. Signed builds install into /Library with sudo.
+if [[ "${IS_ADHOC}" -eq 1 ]]; then
+  HAL_DST="${HOME}/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
+  DAL_DST="${HOME}/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
+  INTEGRATION_PREFS_PATH="${HOME}/Library/Preferences/com.mackinect.integration.plist"
+else
+  HAL_DST="/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
+  DAL_DST="/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
+  INTEGRATION_PREFS_PATH="/Library/Preferences/com.mackinect.integration.plist"
+fi
+
+run_install() {
+  if [[ "${IS_ADHOC}" -eq 1 ]]; then
+    "$@"
+    return $?
+  fi
   if [[ "${CAN_PROMPT_SUDO}" -eq 1 ]]; then
     sudo -- "$@"
     return $?
@@ -89,17 +105,16 @@ if [[ ! -d "${HAL_SRC}" ]]; then
   exit 1
 fi
 
-if [[ "${CAN_PROMPT_SUDO}" -ne 1 ]]; then
+if [[ "${IS_ADHOC}" -eq 0 && "${CAN_PROMPT_SUDO}" -ne 1 ]]; then
   echo "Cannot prompt for sudo in this non-interactive shell." >&2
   echo "Run this script from an interactive Terminal session so dependency fixups are applied:" >&2
   echo "  \"${SCRIPT_DIR}/install-system-integration.sh\" \"${APP_BUNDLE}\"" >&2
   exit 2
 fi
 
-if [[ "${CODESIGN_IDENTITY}" == "-" ]]; then
-  echo "This macKinect build is ad hoc signed, so macOS will ignore the installed HAL/DAL bundles." >&2
-  echo "Build the app with a real Apple Developer signing identity before running this installer." >&2
-  exit 3
+if [[ "${IS_ADHOC}" -eq 1 ]]; then
+  echo "Ad-hoc signed build: installing into ~/Library without sudo."
+  echo "macOS may still ignore ad-hoc HAL/DAL bundles. Use OBS Virtual Camera as the camera fallback."
 fi
 
 echo "Installing Audio HAL:"
@@ -153,8 +168,9 @@ done
 
 /usr/bin/codesign --force --deep --sign "${CODESIGN_IDENTITY}" --timestamp=none "${TMP_HAL}"
 /usr/bin/codesign --verify --verbose=2 --deep "${TMP_HAL}"
-run_privileged rm -rf "${HAL_DST}"
-run_privileged ditto "${TMP_HAL}" "${HAL_DST}"
+run_install mkdir -p "$(dirname "${HAL_DST}")"
+run_install rm -rf "${HAL_DST}"
+run_install ditto "${TMP_HAL}" "${HAL_DST}"
 rm -rf "${TMP_HAL_ROOT}"
 TMP_HAL_ROOT=""
 
@@ -206,8 +222,9 @@ if [[ -d "${DAL_SRC}" ]]; then
   echo "Installing Camera DAL plugin:"
   echo "  ${TMP_DAL}"
   echo "  -> ${DAL_DST}"
-  run_privileged rm -rf "${DAL_DST}"
-  run_privileged ditto "${TMP_DAL}" "${DAL_DST}"
+  run_install mkdir -p "$(dirname "${DAL_DST}")"
+  run_install rm -rf "${DAL_DST}"
+  run_install ditto "${TMP_DAL}" "${DAL_DST}"
   rm -rf "${TMP_DAL_ROOT}"
   TMP_DAL_ROOT=""
 else
@@ -217,11 +234,16 @@ fi
 echo "Writing shared integration preferences:"
 echo "  camera stream: ${SYSTEM_CAMERA_STREAM}"
 echo "  microphone mode: ${SYSTEM_MIC_MODE}"
-run_privileged /usr/bin/defaults write "${INTEGRATION_PREFS_PATH}" SystemCameraStream -int "${SYSTEM_CAMERA_STREAM}"
-run_privileged /usr/bin/defaults write "${INTEGRATION_PREFS_PATH}" SystemMicrophoneMode -int "${SYSTEM_MIC_MODE}"
+run_install mkdir -p "$(dirname "${INTEGRATION_PREFS_PATH}")"
+run_install /usr/bin/defaults write "${INTEGRATION_PREFS_PATH}" SystemCameraStream -int "${SYSTEM_CAMERA_STREAM}"
+run_install /usr/bin/defaults write "${INTEGRATION_PREFS_PATH}" SystemMicrophoneMode -int "${SYSTEM_MIC_MODE}"
 
 echo "Restarting audio/camera services..."
-run_privileged killall coreaudiod || true
-run_privileged killall VDCAssistant AppleCameraAssistant || true
+run_install killall coreaudiod || true
+run_install killall VDCAssistant AppleCameraAssistant || true
 
-echo "Done. Open the app and click 'Re-check integration status'."
+if [[ "${IS_ADHOC}" -eq 1 ]]; then
+  echo "Done. Log out or restart if CoreAudio does not pick up the user-domain plugin, then click 'Re-check integration status' in the app."
+else
+  echo "Done. Open the app and click 'Re-check integration status'."
+fi

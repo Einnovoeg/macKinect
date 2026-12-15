@@ -144,10 +144,15 @@ fi
 
 rm -rf "${STAGING_DIR}"
 
-/usr/bin/shasum -a 256 "${ZIP_PATH}" > "${CHECKSUM_PATH}"
-if [[ "${DMG_CREATED}" -eq 1 ]]; then
-  /usr/bin/shasum -a 256 "${DMG_PATH}" >> "${CHECKSUM_PATH}"
-fi
+# Write bare filenames so the checksum file verifies in the folder where a
+# user downloads the release assets, without hardcoded build paths.
+(
+  cd "${DIST_DIR}"
+  /usr/bin/shasum -a 256 "$(basename "${ZIP_PATH}")" > "$(basename "${CHECKSUM_PATH}")"
+  if [[ "${DMG_CREATED}" -eq 1 ]]; then
+    /usr/bin/shasum -a 256 "$(basename "${DMG_PATH}")" >> "$(basename "${CHECKSUM_PATH}")"
+  fi
+)
 
 echo "Packaged app:"
 echo "  ${ZIP_PATH}"

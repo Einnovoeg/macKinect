@@ -243,9 +243,13 @@ class FreenectV1Device final : public KinectDevice {
       return false;
     }
 
-    if (requested_stream_ != active_stream_) {
+    if (requested_stream_.load(std::memory_order_acquire) !=
+        active_stream_.load(std::memory_order_acquire)) {
       std::lock_guard<std::mutex> device_lock(device_mutex_);
-      ApplyVideoMode();
+      if (requested_stream_.load(std::memory_order_acquire) !=
+          active_stream_.load(std::memory_order_acquire)) {
+        ApplyVideoMode();
+      }
     }
 
     std::lock_guard<std::mutex> lock(frame_mutex_);
@@ -282,11 +286,11 @@ class FreenectV1Device final : public KinectDevice {
   }
 
   void setStreamKind(StreamKind kind) override {
-    requested_stream_ = kind;
+    requested_stream_.store(kind, std::memory_order_release);
   }
 
   StreamKind streamKind() const override {
-    return requested_stream_;
+    return requested_stream_.load(std::memory_order_acquire);
   }
 
   void setMirror(bool enabled) override {
@@ -424,8 +428,9 @@ class FreenectV1Device final : public KinectDevice {
       return false;
     }
 
+    const StreamKind requested = requested_stream_.load(std::memory_order_acquire);
     const freenect_video_format format =
-        requested_stream_ == StreamKind::kIr ? FREENECT_VIDEO_IR_8BIT : FREENECT_VIDEO_RGB;
+        requested == StreamKind::kIr ? FREENECT_VIDEO_IR_8BIT : FREENECT_VIDEO_RGB;
     const freenect_frame_mode mode = freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, format);
     if (!mode.is_valid) {
       std::cerr << "[kinect-v1] requested video mode is invalid (format=" << static_cast<int>(format) << ")\n";
@@ -442,12 +447,27 @@ class FreenectV1Device final : public KinectDevice {
       return false;
     }
 
+    // Clear frames captured with the previous video format before starting the
+    // new stream. Otherwise a stale RGB/IR frame could be delivered alongside
+    // the new stream and be decoded with the wrong pixel layout.
+    {
+      std::lock_guard<std::mutex> lock(frame_mutex_);
+      if (requested == StreamKind::kIr) {
+        frame_.rgb.clear();
+      } else {
+        frame_.ir.clear();
+      }
+      has_new_frame_ = false;
+    }
+
+    const StreamKind previous = active_stream_.load(std::memory_order_acquire);
+    active_stream_.store(requested, std::memory_order_release);
     if (freenect_start_video(dev_) < 0) {
+      active_stream_.store(previous, std::memory_order_release);
       std::cerr << "[kinect-v1] freenect_start_video failed while applying video mode\n";
       return false;
     }
     video_started_ = true;
-    active_stream_ = requested_stream_;
     return true;
   }
 
@@ -477,7 +497,7 @@ class FreenectV1Device final : public KinectDevice {
     self->frame_.height = kHeight;
     self->frame_.timestamp = timestamp;
 
-    if (self->active_stream_ == StreamKind::kIr) {
+    if (self->active_stream_.load(std::memory_order_acquire) == StreamKind::kIr) {
       self->frame_.ir.resize(kPixelCount);
       std::memcpy(self->frame_.ir.data(), video, kPixelCount);
     } else {
@@ -571,8 +591,8 @@ class FreenectV1Device final : public KinectDevice {
   bool audio_started_ = false;
   bool audio_enabled_ = false;
 
-  StreamKind requested_stream_ = StreamKind::kRgb;
-  StreamKind active_stream_ = StreamKind::kRgb;
+  std::atomic<StreamKind> requested_stream_{StreamKind::kRgb};
+  std::atomic<StreamKind> active_stream_{StreamKind::kRgb};
 
   std::mutex device_mutex_;
   mutable std::mutex frame_mutex_;
@@ -601,7 +621,9 @@ class FreenectV1Backend final : public KinectBackend {
       setenv("LIBFREENECT_FIRMWARE_PATH", firmware_dir_.c_str(), 1);
     }
 
-    freenect_device_flags selected = static_cast<freenect_device_flags>(FREENECT_DEVICE_CAMERA | FREENECT_DEVICE_MOTOR);
+    // Motor subdevice is intentionally excluded: on current macOS/libusb
+    // setups it can expose a null control handle and crash inside libfreenect.
+    freenect_device_flags selected = FREENECT_DEVICE_CAMERA;
     if (has_audio_firmware_) {
       selected = static_cast<freenect_device_flags>(selected | FREENECT_DEVICE_AUDIO);
     }

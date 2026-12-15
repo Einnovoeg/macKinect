@@ -18,6 +18,7 @@ This README starts from zero. If you clone this repository on a fresh Mac, follo
 * Updating an existing clone
 * Making a distributable build
 * Troubleshooting
+* Known limitations and help wanted
 * How to contribute
 * Licensing and support
 
@@ -217,12 +218,12 @@ There are three pieces:
 * **KinectCameraDAL.plugin** is a legacy CoreMediaIO DAL plugin. It is a fallback for older macOS versions and is blocked by security policy on macOS 12.1 and newer on many machines.
 * **com.mackinect.app.cameraextension.systemextension** is the modern Camera Extension. This is the preferred camera path, but it only activates when the app is signed with a valid Apple Developer certificate and a provisioning profile that includes the System Extension capability, and after the user approves it in System Settings under General, Login Items and Extensions, Camera Extensions.
 
-On an ad hoc signed build, the DAL and HAL can still be installed to your user library and the app will suggest using OBS Virtual Camera as the practical webcam path.
+On an ad hoc signed build, both the app and the install script install the DAL and HAL into your user library (`~/Library`) without sudo. macOS may still ignore ad hoc signed bundles; the app will suggest using OBS Virtual Camera as the practical webcam path.
 
 To install:
 
-* Open the System workspace in the app and click Install Integration, then approve the privileged install prompt. The installer stages copies to a secure temporary directory, fixes rpaths for bundled libraries, signs the bundles, verifies with `codesign --verify`, and then copies them to system locations.
-* Or run `./install-system-integration.sh` from Terminal.
+* Open the System workspace in the app and click Install Integration. Signed builds ask for administrator approval and copy to `/Library`; ad hoc builds copy to `~/Library` without a password. The installer stages copies to a secure temporary directory, fixes rpaths for bundled libraries, signs the bundles, verifies with `codesign --verify`, and then copies them into place.
+* Or run `./install-system-integration.sh` from Terminal. It uses the same rule: signed builds install to `/Library` with sudo, ad hoc builds install to `~/Library` without sudo.
 
 To check status, look at the badges in the System tab or run:
 
@@ -301,6 +302,20 @@ Ad hoc signed builds run locally, but system extension activation and notarizati
 
 If you hit a bug that is not listed here, please open an issue with macOS version, Kinect model, how you built, and the output of `--integration-status`.
 
+## Known limitations and help wanted
+
+macKinect works well for local preview, capture and OBS virtual camera streaming, but several parts are incomplete or need more real-hardware testing. This section is honest about what does not work yet.
+
+* **Native camera publishing needs signing and approval.** The camera extension only activates with a valid Apple Developer identity, provisioning profile and the Camera Extension entitlement, plus approval in System Settings. Ad hoc builds may be ignored by macOS even when the DAL or HAL is installed in `~/Library`. Use OBS Virtual Camera as the reliable camera path unless `--integration-status` reports the camera extension as active.
+* **Kinect v1 audio needs a firmware file.** The direct microphone path and the system HAL need a user-supplied `audios.bin`. Kinect v2 has no audio implementation in this backend, so the microphone is unavailable on v2.
+* **Kinect v1 motor and LED controls are disabled.** The motor subdevice can crash on current macOS/libusb setups, so the backend no longer claims `FREENECT_DEVICE_MOTOR`. Tilt and LED controls will not move the sensor until that libfreenect path is made reliable.
+* **Tracking is not a native Kinect skeleton.** Face, body and hand poses come from Apple Vision on RGB. Depth fusion lifts 2D joints to 3D, and estimated trackers fill gaps when Vision misses body parts; accuracy is limited by the RGB view, lighting and calibration. OSC tracker export targets VRChat-style receivers but needs more testing with real avatars and OSC listeners.
+* **Scan registration is experimental.** Multi-scan ICP merging is best-effort and can fail or drift on fast motion, repeated textures or large viewpoint changes. Point cloud formats and session loading are supported, but overlap tuning still needs real scans.
+* **Release signing is ad hoc unless a signing identity is provided.** Release ZIP/DMG assets are not notarized unless built with an Apple Developer identity. On another Mac, right-click Open or clear the quarantine flag if Gatekeeper blocks the app. The optional `.pkg` is unsigned unless `MACOS_PKG_SIGN_IDENTITY` is set.
+* **Hardware coverage is small.** Kinect v1 and v2 behavior differs across macOS releases, USB controllers and firmware revisions. Several features are built from SDK expectations and need broader device testing.
+
+Help is wanted. If you can test a sensor, fix one of these gaps, improve documentation or add a regression test, please open an issue or pull request. Bug reports with macOS version, Kinect model, steps to reproduce and `--integration-status` output are very useful.
+
 ## How to contribute
 
 This is a hardware project and real device testing is the most valuable contribution.
@@ -308,7 +323,7 @@ This is a hardware project and real device testing is the most valuable contribu
 * Try different Kinect models and macOS versions and report what works
 * Test camera extension activation and microphone publishing end to end
 * Try 3D scans and suggest ICP tuning improvements
-* Compare tracking accuracy on RGB versus infrared
+* Compare tracking accuracy on RGB versus infrared and test OSC export with a real receiver
 * If you fix something, please upstream it rather than keeping a local workaround
 
 Before you contribute code, read `CONTRIBUTORS.md` and `THIRD_PARTY_NOTICES.md` so attribution stays correct.
