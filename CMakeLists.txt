@@ -20,7 +20,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KINECT_BUILD_BUNDLED_LIBFREENECT2 "Build workspace libfreenect2 source if no package is found" ON)
 option(KINECT_BUILD_AUDIO_HAL_PLUGIN "Build CoreAudio HAL virtual microphone plugin target" ON)
-option(KINECT_BUILD_CAMERA_DAL_PLUGIN "Build CoreMediaIO DAL virtual camera plugin target" ON)
 option(KINECT_BUILD_CAMERA_SYSTEM_EXTENSION "Build CoreMediaIO Camera Extension system extension target" ON)
 option(KINECT_ENABLE_SYSTEM_EXTENSION_INSTALL_ENTITLEMENT "Embed the app entitlement required to activate a system extension when a provisioning profile is available" ON)
 set(KINECT_CODESIGN_IDENTITY "" CACHE STRING "macOS codesigning identity for app and plugins. Empty uses ad-hoc signing.")
@@ -192,10 +191,6 @@ if(APPLE AND KINECT_BUILD_AUDIO_HAL_PLUGIN)
     )
 endif()
 
-# Find OpenGL and GLUT
-find_package(OpenGL REQUIRED)
-find_package(GLUT REQUIRED)
-
 # Find libfreenect (v1) - Try in-repo and sibling paths first
 set(LIBFREENECT_ROOT "${CMAKE_SOURCE_DIR}/libfreenect" CACHE PATH "Path to libfreenect source/install")
 set(LIBFREENECT_ALT_ROOT "${CMAKE_SOURCE_DIR}/../libfreenect")
@@ -282,18 +277,6 @@ if(NOT KINECT_HAVE_LIBFREENECT2 AND KINECT_BUILD_BUNDLED_LIBFREENECT2 AND DEFINE
     )
 endif()
 
-# Sources
-set(SOURCES
-    src/main.cpp
-    src/gui/app.cpp
-    src/backends/freenect_v1_backend.cpp
-    src/backends/freenect_v2_backend.cpp
-)
-
-set(CONTROL_CENTER_SOURCES
-    src/control_center_v1.cpp
-)
-
 # Check backend availability
 if(KINECT_HAVE_LIBFREENECT)
     message(STATUS "Kinect v1 support enabled. Include: ${FREENECT_INCLUDE_DIR}, Lib: ${FREENECT_LIBRARY}")
@@ -305,125 +288,6 @@ if(KINECT_HAVE_LIBFREENECT2)
     message(STATUS "Kinect v2 support enabled")
 else()
     message(STATUS "Kinect v2 support disabled (libfreenect2 not found)")
-endif()
-
-# Silence macOS deprecation warnings for OpenGL
-add_definitions(-DGL_SILENCE_DEPRECATION)
-
-# --- Legacy C++ App ---
-add_executable(KinectMacOsApp ${SOURCES})
-
-target_include_directories(KinectMacOsApp PRIVATE
-    src
-)
-if(FREENECT_INCLUDE_DIR)
-    target_include_directories(KinectMacOsApp PRIVATE ${FREENECT_INCLUDE_DIR})
-endif()
-if(LIBFREENECT2_INCLUDE_DIRS)
-    target_include_directories(KinectMacOsApp PRIVATE ${LIBFREENECT2_INCLUDE_DIRS})
-endif()
-
-if(KINECT_HAVE_LIBFREENECT2)
-    target_link_libraries(KinectMacOsApp PRIVATE ${LIBFREENECT2_TARGET})
-endif()
-
-if(KINECT_HAVE_LIBFREENECT)
-    target_link_libraries(KinectMacOsApp PRIVATE ${FREENECT_LIBRARY})
-endif()
-
-target_link_libraries(KinectMacOsApp PRIVATE
-    OpenGL::GL
-    GLUT::GLUT
-)
-target_compile_definitions(KinectMacOsApp PRIVATE
-    GL_SILENCE_DEPRECATION
-    KINECT_HAVE_LIBFREENECT=$<BOOL:${KINECT_HAVE_LIBFREENECT}>
-    KINECT_HAVE_LIBFREENECT2=$<BOOL:${KINECT_HAVE_LIBFREENECT2}>
-)
-
-# --- Kinect Control Center (native OpenGL v1 control app) ---
-if(KINECT_HAVE_LIBFREENECT)
-    get_filename_component(FREENECT_LIBRARY_DIR "${FREENECT_LIBRARY}" DIRECTORY)
-    add_executable(kinect-control-center ${CONTROL_CENTER_SOURCES})
-    target_include_directories(kinect-control-center PRIVATE ${FREENECT_INCLUDE_DIR})
-    target_link_libraries(kinect-control-center PRIVATE
-        ${FREENECT_LIBRARY}
-        OpenGL::GL
-        GLUT::GLUT
-    )
-    target_compile_definitions(kinect-control-center PRIVATE
-        GL_SILENCE_DEPRECATION
-        KINECT_HAVE_LIBFREENECT=1
-        KINECT_HAVE_LIBFREENECT2=0
-    )
-    set_target_properties(kinect-control-center PROPERTIES
-        BUILD_RPATH "${FREENECT_LIBRARY_DIR}"
-        INSTALL_RPATH "${FREENECT_LIBRARY_DIR}"
-    )
-    message(STATUS "kinect-control-center target enabled")
-else()
-    message(WARNING "kinect-control-center target disabled because libfreenect was not found")
-endif()
-
-# --- CoreMediaIO DAL virtual camera plugin ---
-if(APPLE AND KINECT_BUILD_CAMERA_DAL_PLUGIN)
-    set(KINECT_DAL_EXECUTABLE_NAME "KinectCameraDAL")
-    set(KINECT_DAL_BUNDLE_ID "com.mackinect.cameradal")
-    set(KINECT_DAL_BUNDLE_VERSION "${KINECT_BUNDLE_VERSION}")
-    configure_file(
-        "${CMAKE_SOURCE_DIR}/src/dal_plugin/Info.plist.in"
-        "${CMAKE_BINARY_DIR}/KinectCameraDAL-Info.plist"
-        @ONLY
-    )
-
-    add_library(KinectCameraDAL MODULE
-        src/dal_plugin/KinectCameraDALPlugin.cpp
-        src/backends/freenect_v1_backend.cpp
-        src/backends/freenect_v2_backend.cpp
-    )
-    target_include_directories(KinectCameraDAL PRIVATE
-        src
-    )
-    if(FREENECT_INCLUDE_DIR)
-        target_include_directories(KinectCameraDAL PRIVATE ${FREENECT_INCLUDE_DIR})
-    endif()
-    if(LIBFREENECT2_INCLUDE_DIRS)
-        target_include_directories(KinectCameraDAL PRIVATE ${LIBFREENECT2_INCLUDE_DIRS})
-    endif()
-    if(KINECT_HAVE_LIBFREENECT)
-        target_link_libraries(KinectCameraDAL PRIVATE ${FREENECT_LIBRARY})
-    endif()
-    if(KINECT_HAVE_LIBFREENECT2)
-        target_link_libraries(KinectCameraDAL PRIVATE ${LIBFREENECT2_TARGET})
-    endif()
-    target_link_libraries(KinectCameraDAL PRIVATE
-        "-framework CoreMediaIO"
-        "-framework CoreMedia"
-        "-framework CoreVideo"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-    target_compile_definitions(KinectCameraDAL PRIVATE
-        GL_SILENCE_DEPRECATION
-        KINECT_HAVE_LIBFREENECT=$<BOOL:${KINECT_HAVE_LIBFREENECT}>
-        KINECT_HAVE_LIBFREENECT2=$<BOOL:${KINECT_HAVE_LIBFREENECT2}>
-    )
-    set_target_properties(KinectCameraDAL PROPERTIES
-        BUNDLE TRUE
-        BUNDLE_EXTENSION "plugin"
-        PREFIX ""
-        OUTPUT_NAME "${KINECT_DAL_EXECUTABLE_NAME}"
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_BINARY_DIR}/KinectCameraDAL-Info.plist"
-        BUILD_RPATH "@loader_path/Frameworks;@loader_path/../../../Frameworks"
-        INSTALL_RPATH "@loader_path/Frameworks;@loader_path/../../../Frameworks"
-    )
-
-    add_custom_target(install-kinect-camera-dal
-        COMMAND ${CMAKE_COMMAND} -E echo "Install with:"
-        COMMAND ${CMAKE_COMMAND} -E echo "  ${CMAKE_SOURCE_DIR}/install-system-integration.sh ${CMAKE_BINARY_DIR}/macKinect.app"
-        DEPENDS KinectCameraDAL
-        VERBATIM
-    )
 endif()
 
 # --- Swift / Objective-C Bridge (Modern App) ---
@@ -616,14 +480,6 @@ if(CMAKE_Swift_COMPILER)
     target_compile_definitions(macKinect PRIVATE ${SWIFT_COMMON_COMPILE_DEFINITIONS})
     if(TARGET KinectAudioHAL)
         add_dependencies(macKinect KinectAudioHAL)
-    endif()
-    if(TARGET KinectCameraDAL)
-        add_dependencies(macKinect KinectCameraDAL)
-        add_custom_command(TARGET macKinect POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_DIR:macKinect>/Contents/PlugIns/DAL
-            COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:KinectCameraDAL> $<TARGET_BUNDLE_DIR:macKinect>/Contents/PlugIns/DAL/KinectCameraDAL.plugin
-            VERBATIM
-        )
     endif()
     if(TARGET macKinectCameraExtension)
         add_dependencies(macKinect macKinectCameraExtension)

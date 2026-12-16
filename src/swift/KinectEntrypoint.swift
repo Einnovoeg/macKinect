@@ -192,7 +192,7 @@ private func printIntegrationStatus(manager: KinectManager) {
     print("  camera extension bundled: \(manager.systemCameraExtensionAvailable)")
     print("  camera extension installed: \(manager.systemCameraExtensionInstalled)")
     print("  camera extension active: \(manager.systemCameraExtensionActive)")
-    print("  camera DAL installed: \(manager.systemCameraDalInstalled)")
+    print("  legacy camera DAL: unsupported (removed)")
     print("  audio HAL installed: \(manager.systemAudioHalInstalled)")
     print("  microphone mode: \(manager.systemMicMode.title)")
     print("  camera published: \(manager.systemCameraPublished ? manager.systemPublishedCameraName : "no")")

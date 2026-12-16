@@ -30,10 +30,6 @@ if [[ ! -d "${HAL_SRC}" && -d "${APP_BUNDLE}/Contents/PlugIns/HAL/KinectAudioHAL
   HAL_SRC="${APP_BUNDLE}/Contents/PlugIns/HAL/KinectAudioHAL.driver"
 fi
 
-DAL_SRC="${APP_BUNDLE}/Contents/PlugIns/DAL/KinectCameraDAL.plugin"
-if [[ ! -d "${DAL_SRC}" && -d "${BUILD_DIR}/KinectCameraDAL.plugin" ]]; then
-  DAL_SRC="${BUILD_DIR}/KinectCameraDAL.plugin"
-fi
 APP_FRAMEWORKS_DIR="${APP_BUNDLE}/Contents/Frameworks"
 APP_FIRMWARE_PATH="${APP_BUNDLE}/Contents/Resources/libfreenect/audios.bin"
 SYSTEM_CAMERA_STREAM="$(
@@ -66,15 +62,14 @@ if [[ -t 0 && -t 1 ]]; then
   CAN_PROMPT_SUDO=1
 fi
 
-# Ad-hoc builds install into the current user's ~/Library, matching the app's
-# Install Integration flow. Signed builds install into /Library with sudo.
+# Ad-hoc builds install the audio HAL into the current user's ~/Library,
+# matching the app's Install Integration flow. Signed builds install into
+# /Library with sudo.
 if [[ "${IS_ADHOC}" -eq 1 ]]; then
   HAL_DST="${HOME}/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-  DAL_DST="${HOME}/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
   INTEGRATION_PREFS_PATH="${HOME}/Library/Preferences/com.mackinect.integration.plist"
 else
   HAL_DST="/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-  DAL_DST="/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
   INTEGRATION_PREFS_PATH="/Library/Preferences/com.mackinect.integration.plist"
 fi
 
@@ -91,9 +86,7 @@ run_install() {
 }
 
 TMP_HAL_ROOT=""
-TMP_DAL_ROOT=""
 cleanup() {
-  [[ -n "${TMP_DAL_ROOT}" ]] && rm -rf "${TMP_DAL_ROOT}"
   [[ -n "${TMP_HAL_ROOT}" ]] && rm -rf "${TMP_HAL_ROOT}"
 }
 trap cleanup EXIT
@@ -114,7 +107,7 @@ fi
 
 if [[ "${IS_ADHOC}" -eq 1 ]]; then
   echo "Ad-hoc signed build: installing into ~/Library without sudo."
-  echo "macOS may still ignore ad-hoc HAL/DAL bundles. Use OBS Virtual Camera as the camera fallback."
+  echo "macOS may still ignore ad-hoc HAL bundles. Use OBS Virtual Camera as the camera fallback."
 fi
 
 echo "Installing Audio HAL:"
@@ -174,62 +167,7 @@ run_install ditto "${TMP_HAL}" "${HAL_DST}"
 rm -rf "${TMP_HAL_ROOT}"
 TMP_HAL_ROOT=""
 
-if [[ -d "${DAL_SRC}" ]]; then
-  TMP_DAL_ROOT="$(mktemp -d "${TMP_BASE_DIR%/}/KinectCameraDAL-install.XXXXXX")"
-  TMP_DAL="${TMP_DAL_ROOT}/KinectCameraDAL.plugin"
-  TMP_DAL_FRAMEWORKS="${TMP_DAL}/Contents/Frameworks"
-  TMP_DAL_BIN="${TMP_DAL}/Contents/MacOS/KinectCameraDAL"
-  /usr/bin/ditto "${DAL_SRC}" "${TMP_DAL}"
-
-  if [[ -d "${APP_FRAMEWORKS_DIR}" ]]; then
-    mkdir -p "${TMP_DAL_FRAMEWORKS}"
-    for pattern in "libfreenect.0*.dylib" "libfreenect2*.dylib" "libusb-1.0*.dylib" "libturbojpeg*.dylib"; do
-      for lib in "${APP_FRAMEWORKS_DIR}"/${pattern}; do
-        [[ -e "${lib}" ]] || continue
-        /usr/bin/ditto "${lib}" "${TMP_DAL_FRAMEWORKS}/$(basename "${lib}")"
-      done
-    done
-  fi
-
-  if [[ -f "${TMP_DAL_BIN}" ]]; then
-    /usr/bin/install_name_tool -add_rpath "@loader_path/../Frameworks" "${TMP_DAL_BIN}" >/dev/null 2>&1 || true
-    /usr/bin/install_name_tool -change "/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib" "@rpath/libusb-1.0.0.dylib" "${TMP_DAL_BIN}" || true
-    /usr/bin/install_name_tool -change "/opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.0.dylib" "@rpath/libturbojpeg.0.dylib" "${TMP_DAL_BIN}" || true
-  fi
-
-  for lib in "${TMP_DAL_FRAMEWORKS}"/libfreenect*.dylib; do
-    [[ -e "${lib}" ]] || continue
-    base="$(basename "${lib}")"
-    /usr/bin/install_name_tool -id "@loader_path/${base}" "${lib}" || true
-    /usr/bin/install_name_tool -change "@executable_path/../Frameworks/libusb-1.0.0.dylib" "@loader_path/libusb-1.0.0.dylib" "${lib}" || true
-  done
-  for lib in "${TMP_DAL_FRAMEWORKS}"/libfreenect2*.dylib; do
-    [[ -e "${lib}" ]] || continue
-    base="$(basename "${lib}")"
-    /usr/bin/install_name_tool -id "@loader_path/${base}" "${lib}" || true
-    /usr/bin/install_name_tool -change "@executable_path/../Frameworks/libusb-1.0.0.dylib" "@loader_path/libusb-1.0.0.dylib" "${lib}" || true
-    /usr/bin/install_name_tool -change "@executable_path/../Frameworks/libturbojpeg.0.dylib" "@loader_path/libturbojpeg.0.dylib" "${lib}" || true
-  done
-  for lib in "${TMP_DAL_FRAMEWORKS}"/libusb-1.0*.dylib "${TMP_DAL_FRAMEWORKS}"/libturbojpeg*.dylib; do
-    [[ -e "${lib}" ]] || continue
-    base="$(basename "${lib}")"
-    /usr/bin/install_name_tool -id "@loader_path/${base}" "${lib}" || true
-  done
-
-  /usr/bin/codesign --force --deep --sign "${CODESIGN_IDENTITY}" --timestamp=none "${TMP_DAL}"
-  /usr/bin/codesign --verify --verbose=2 --deep "${TMP_DAL}"
-
-  echo "Installing Camera DAL plugin:"
-  echo "  ${TMP_DAL}"
-  echo "  -> ${DAL_DST}"
-  run_install mkdir -p "$(dirname "${DAL_DST}")"
-  run_install rm -rf "${DAL_DST}"
-  run_install ditto "${TMP_DAL}" "${DAL_DST}"
-  rm -rf "${TMP_DAL_ROOT}"
-  TMP_DAL_ROOT=""
-else
-  echo "Camera DAL plugin not found at ${DAL_SRC}; skipping camera installation."
-fi
+echo "Legacy CoreMediaIO DAL plugin is unsupported and is not installed."
 
 echo "Writing shared integration preferences:"
 echo "  camera stream: ${SYSTEM_CAMERA_STREAM}"

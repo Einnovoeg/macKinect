@@ -2,6 +2,13 @@
 
 All notable changes to `macKinect` are documented in this file.
 
+## Unreleased
+
+- Removed the old C++ apps (`KinectMacOsApp` and `kinect-control-center`) and their OpenGL/GLUT build targets.
+- Removed the legacy CoreMediaIO DAL plugin from the CMake build, app bundle, system integration install script and Swift UI. The UI and docs now mark the DAL path as unsupported.
+- Removed `package-installer.sh`; unsigned `.pkg` installers are not supported.
+- Updated the macOS build workflow to reject packages that still contain the legacy DAL plugin directory.
+
 ## 2.0.0 - 2026-12-15
 
 ### Bug fixes in the rebuilt 2.0.0 release

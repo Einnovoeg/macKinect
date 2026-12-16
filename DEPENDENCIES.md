@@ -69,20 +69,19 @@ Kinect v1 microphone support depends on `audios.bin`.
 - Tracking uses Apple Vision (`VNDetectFaceLandmarksRequest`, `VNDetectHumanBodyPoseRequest`) — no extra install.
 - VRChat OSC export sends UDP to `127.0.0.1:9000` by default; configure host/port in the Tracking workspace.
 
-## Optional Signing/Packaging Requirements
+## Optional Signing Requirements
 
-These are only required when you need the modern camera-extension path or signed redistributable packages:
+These are only required when you need the camera-extension path or signed distributable app packages:
 
 - Apple Developer code-signing identity (auto-detected via `security find-identity -v -p codesigning` if single Apple Development cert exists)
 - Apple development team identifier (OU field, auto-derived via `openssl x509 -noout -subject`)
 - Provisioning profile with the System Extension capability for Camera Extension activation (`KINECT_APP_PROVISIONING_PROFILE`)
-- `pkgbuild` signing identity if you distribute signed `.pkg` installers (`MACOS_PKG_SIGN_IDENTITY`)
 
-Without these, the app builds ad-hoc (`-`) and system HAL/DAL will be ignored by macOS. Use OBS Virtual Camera as fallback; `install-system-integration.sh` will warn instead of failing.
+Without these, the app builds ad-hoc (`-`) and system HAL will be ignored by macOS. Use OBS Virtual Camera as the camera fallback; `install-system-integration.sh` will warn instead of failing. Prebuilt `.pkg` installers are not supported.
 
 ## Runtime Libraries That May Be Bundled In Release Artifacts
 
-The packaging flow may bundle these runtime libraries into the app and plugin bundles when they are linked into the build (via `install_name_tool` rpath fixups):
+The packaging flow may bundle these runtime libraries into the app and audio HAL bundles when they are linked into the build (via `install_name_tool` rpath fixups):
 
 - `libusb` (LGPL-2.1, see `licenses/libusb/COPYING`)
 - `libturbojpeg` (IJG + BSD + zlib, see `licenses/libjpeg-turbo/LICENSE.md`)

@@ -130,7 +130,7 @@ jobs:
           test -f "$STAGE_DIR/Licenses/LICENSE.md"
           test -x "$STAGE_DIR/InstallSystemIntegration.command"
           test -d "$APP/Contents/PlugIns/HAL/KinectAudioHAL.driver"
-          test -d "$APP/Contents/PlugIns/DAL/KinectCameraDAL.plugin"
+          test ! -e "$APP/Contents/PlugIns/DAL"
           test -d "$APP/Contents/Library/SystemExtensions/com.mackinect.app.cameraextension.systemextension"
           test -f "$APP/Contents/Resources/AppIcon.icns"
           test ! -e "$APP/Contents/Resources/libfreenect/audios.bin"

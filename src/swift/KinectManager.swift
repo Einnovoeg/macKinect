@@ -215,7 +215,6 @@ final class KinectManager: ObservableObject {
 
     @Published var publishToSystem = false
     @Published var systemAudioHalInstalled = false
-    @Published var systemCameraDalInstalled = false
     @Published var systemCameraExtensionAvailable = false
     @Published var systemCameraExtensionInstalled = false
     @Published var systemCameraExtensionActive = false
@@ -273,16 +272,13 @@ final class KinectManager: ObservableObject {
     private var pendingSystemExtensionObserver: SystemExtensionRequestObserver?
     private var startupCompleted = false
     private let systemAudioHalDisplayName = "KinectAudioHAL.driver"
-    private let systemCameraDalDisplayName = "KinectCameraDAL.plugin"
     private let systemCameraExtensionIdentifier = "com.mackinect.app.cameraextension"
     private let integrationDefaultsDomain = "com.mackinect.integration"
     private let systemIntegrationPreferencesPlistPath = "/Library/Preferences/com.mackinect.integration.plist"
     private let systemCameraStreamKey = "SystemCameraStream"
     private let systemMicModeKey = "SystemMicrophoneMode"
     private let systemAudioHalPath = "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-    private let systemCameraPluginPath = "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
     private let userAudioHalPath = NSHomeDirectory() + "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-    private let userCameraDalPath = NSHomeDirectory() + "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
     private let obsAppBundlePath = "/Applications/OBS.app"
     private let obsUserPluginPath = NSHomeDirectory() + "/Library/Application Support/obs-studio/plugins"
     private let obsSceneCollectionName = "macKinect"
@@ -683,7 +679,7 @@ final class KinectManager: ObservableObject {
 
     func applySystemIntegrationPreferences() {
         guard !systemPreferenceApplyInProgress else { return }
-        guard systemAudioHalInstalled || systemCameraDalInstalled || systemCameraExtensionInstalled || systemCameraExtensionAvailable else {
+        guard systemAudioHalInstalled || systemCameraExtensionInstalled || systemCameraExtensionAvailable else {
             systemIntegrationInstallResult = "Install system integration first, then apply shared camera/microphone settings."
             status = systemIntegrationInstallResult
             return
@@ -696,7 +692,7 @@ final class KinectManager: ObservableObject {
         let selectedCameraStream = systemCameraStreamType.rawValue
         let selectedMicMode = systemMicMode.rawValue
         let shouldRestartAudio = systemAudioHalInstalled || systemMicPublished
-        let shouldRestartCameraServices = systemCameraDalInstalled || systemCameraPublished
+        let shouldRestartCameraServices = systemCameraExtensionInstalled || systemCameraPublished
         let signingInfo = Self.currentCodeSigningInfo(bundlePath: Bundle.main.bundlePath)
         let isAdHoc = signingInfo?.isAdHoc == true || signingInfo?.authority == nil
         let installScope: SystemIntegrationInstallScope = isAdHoc ? .user : .system
@@ -850,39 +846,29 @@ final class KinectManager: ObservableObject {
             return
         }
 
-        let bundledCameraDalPath = (pluginRoot as NSString).appendingPathComponent("DAL/\(systemCameraDalDisplayName)")
-        let includeCameraDal =
-            fileManager.fileExists(atPath: bundledCameraDalPath) &&
-            (!hasBundledSystemExtension || cameraExtensionActivationFailureReason != nil)
         let appFrameworksPath = Bundle.main.privateFrameworksPath
         let bundledFirmwarePath = Bundle.main.bundlePath + "/Contents/Resources/libfreenect/audios.bin"
         let firmwareSourcePath = fileManager.fileExists(atPath: bundledFirmwarePath) ? bundledFirmwarePath : nil
         let signingInfo = Self.currentCodeSigningInfo(bundlePath: Bundle.main.bundlePath)
 
-        // 1.1.1: ad-hoc builds now proceed with user-domain install + OBS fallback.
-        // System-domain HAL/DAL still prefer Apple identities (macOS 12.3+ ignores ad-hoc in /Library),
-        // but user-domain (~/Library) is attempted and OBS Virtual Camera remains reliable.
+        // Ad-hoc builds install the audio HAL into ~/Library without sudo and
+        // still offer OBS Virtual Camera as the reliable camera path.
         let isAdHoc = signingInfo?.isAdHoc == true || signingInfo?.authority == nil
         let installScope: SystemIntegrationInstallScope = isAdHoc ? .user : .system
         if isAdHoc {
-            trace("system", "Ad-hoc build — installing HAL/DAL into ~/Library and offering OBS fallback.")
+            trace("system", "Ad-hoc build — installing HAL into ~/Library and offering OBS fallback.")
         }
 
         systemIntegrationInstallInProgress = true
         if hasBundledSystemExtension && cameraExtensionActivationFailureReason == nil {
             systemIntegrationInstallResult = "Installing audio HAL and preparing camera extension activation..."
-        } else if includeCameraDal {
-            systemIntegrationInstallResult = isAdHoc
-                ? "Installing user-domain audio HAL and camera DAL fallback..."
-                : "Installing system integration components..."
         } else {
-            systemIntegrationInstallResult = "Installing audio HAL only (no bundled camera integration found in app package)..."
+            systemIntegrationInstallResult = "Installing audio HAL only..."
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Self.runSystemIntegrationInstall(
                 audioHalSourcePath: bundledAudioHalPath,
-                cameraDalSourcePath: includeCameraDal ? bundledCameraDalPath : nil,
                 appFrameworksPath: appFrameworksPath,
                 firmwareSourcePath: firmwareSourcePath,
                 codesignIdentity: signingInfo?.authority ?? "-",
@@ -906,14 +892,12 @@ final class KinectManager: ObservableObject {
                 }
 
                 self.systemIntegrationInstallInProgress = false
-                if includeCameraDal {
-                    if let cameraExtensionActivationFailureReason {
-                        self.systemIntegrationInstallResult = "\(result.message) Camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). Installed DAL fallback where supported."
-                    } else {
-                        self.systemIntegrationInstallResult = result.message
-                    }
+                if let cameraExtensionActivationFailureReason {
+                    self.systemIntegrationInstallResult = "\(result.message) Camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). Legacy camera DAL is unsupported; use OBS Virtual Camera for camera apps."
+                } else if !hasBundledSystemExtension {
+                    self.systemIntegrationInstallResult = "\(result.message) Camera extension is not bundled, so only microphone publishing is available. Use OBS Virtual Camera for camera apps."
                 } else {
-                    self.systemIntegrationInstallResult = "\(result.message) No bundled camera integration was found, so only microphone publishing is available."
+                    self.systemIntegrationInstallResult = result.message
                 }
                 self.refreshSystemIntegrationStatus(requestEnable: self.publishToSystem)
             }
@@ -941,27 +925,21 @@ final class KinectManager: ObservableObject {
 
     private func refreshSystemIntegrationStatus(requestEnable: Bool) {
         defer {
-            let summary = "halInstalled=\(systemAudioHalInstalled), dalInstalled=\(systemCameraDalInstalled), cameraExtensionActive=\(systemCameraExtensionActive), micPublished=\(systemMicPublished), cameraPublished=\(systemCameraPublished), publishRequested=\(publishToSystem), note=\(systemPublishNote)"
+            let summary = "halInstalled=\(systemAudioHalInstalled), cameraExtensionActive=\(systemCameraExtensionActive), micPublished=\(systemMicPublished), cameraPublished=\(systemCameraPublished), publishRequested=\(publishToSystem), note=\(systemPublishNote)"
             traceIfChanged("system", summary, key: &lastSystemIntegrationTrace)
         }
 
         let fileManager = FileManager.default
         let bundledAudioHalPath = Bundle.main.bundlePath + "/Contents/PlugIns/HAL/\(systemAudioHalDisplayName)"
-        let bundledCameraDalPath = Bundle.main.bundlePath + "/Contents/PlugIns/DAL/\(systemCameraDalDisplayName)"
         let bundledCameraExtensionPath = Bundle.main.bundlePath + "/Contents/Library/SystemExtensions/\(systemCameraExtensionIdentifier).systemextension"
 
         let bundledAudioHalAvailable = fileManager.fileExists(atPath: bundledAudioHalPath)
-        let bundledCameraDalAvailable = fileManager.fileExists(atPath: bundledCameraDalPath)
         let bundledCameraExtensionAvailable = fileManager.fileExists(atPath: bundledCameraExtensionPath)
         // Check both system and user domains for ad-hoc installs (1.1.1: user-domain fallback)
         let installedAudioHalPath = fileManager.fileExists(atPath: systemAudioHalPath)
             ? systemAudioHalPath
             : (fileManager.fileExists(atPath: userAudioHalPath) ? userAudioHalPath : nil)
-        let installedCameraPluginPath = fileManager.fileExists(atPath: systemCameraPluginPath)
-            ? systemCameraPluginPath
-            : (fileManager.fileExists(atPath: userCameraDalPath) ? userCameraDalPath : nil)
         let installedAudioHalAvailable = installedAudioHalPath != nil
-        let installedCameraPluginAvailable = installedCameraPluginPath != nil
         let cameraExtensionState = Self.currentSystemExtensionState(identifier: systemCameraExtensionIdentifier)
         let cameraExtensionActivationFailureReason = bundledCameraExtensionAvailable
             ? Self.cameraExtensionActivationFailureReason(
@@ -976,15 +954,7 @@ final class KinectManager: ObservableObject {
                 expectedTeamIdentifier: appSigningInfo?.teamIdentifier
             )
         }
-        let cameraDalSignatureIssue = installedCameraPluginPath.flatMap { installedPath in
-            Self.installedBundleSigningIssue(
-                bundlePath: installedPath,
-                expectedTeamIdentifier: appSigningInfo?.teamIdentifier
-            )
-        }
-
         systemAudioHalInstalled = installedAudioHalAvailable
-        systemCameraDalInstalled = installedCameraPluginAvailable
         systemCameraExtensionAvailable = bundledCameraExtensionAvailable
         systemCameraExtensionInstalled = cameraExtensionState != nil
         systemCameraExtensionActive = cameraExtensionState?.active ?? false
@@ -1003,8 +973,7 @@ final class KinectManager: ObservableObject {
         let hasAnySystemIntegration =
             bundledCameraExtensionAvailable ||
             systemCameraExtensionInstalled ||
-            installedAudioHalAvailable ||
-            installedCameraPluginAvailable
+            installedAudioHalAvailable
         publishToSystem = requestEnable && hasAnySystemIntegration
 
         if !bundledAudioHalAvailable {
@@ -1048,19 +1017,14 @@ final class KinectManager: ObservableObject {
             return
         }
 
-        if let cameraExtensionActivationFailureReason,
-           !bundledCameraDalAvailable && !installedCameraPluginAvailable {
-            systemPublishNote = cameraExtensionActivationFailureReason
-            return
-        }
-
-        if !bundledCameraDalAvailable && !installedCameraPluginAvailable {
-            systemPublishNote = "Bundled camera integration is missing from this app package. Microphone integration can still be installed."
-            return
-        }
-
-        if !installedAudioHalAvailable && !installedCameraPluginAvailable {
-            systemPublishNote = "System integration is not installed yet. Click 'Install System Integration' to install bundled components."
+        if !installedAudioHalAvailable {
+            if let cameraExtensionActivationFailureReason {
+                systemPublishNote = "System integration is not installed yet. Audio HAL can be installed, but camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). Legacy camera DAL is unsupported; use OBS Virtual Camera."
+            } else if !bundledCameraExtensionAvailable {
+                systemPublishNote = "System integration is not installed yet. Bundled camera extension is missing; microphone integration can still be installed."
+            } else {
+                systemPublishNote = "System integration is not installed yet. Click 'Install System Integration' to install bundled components."
+            }
             return
         }
 
@@ -1079,47 +1043,23 @@ final class KinectManager: ObservableObject {
             return
         }
 
-        if let cameraDalSignatureIssue, !systemCameraPublished, !obsInstalled {
-            systemPublishNote = "Camera DAL is installed but macOS may ignore it because \(cameraDalSignatureIssue). For ad-hoc builds, the reliable camera path is OBS Virtual Camera (install OBS.app)."
-            return
-        }
-
-        if installedCameraPluginAvailable && !systemCameraPublished {
-            if let cameraExtensionActivationFailureReason {
-                systemPublishNote = "Camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). DAL fallback is installed, but no 'Kinect' camera is currently published."
-            } else {
-                systemPublishNote = "Camera DAL is installed but no 'Kinect' camera is published. Note: Legacy DAL cameras are blocked by macOS 12.1+ security policies. The camera extension (preferred) requires a provisioning profile with System Extension capability."
-            }
-            return
-        }
-
-        if installedAudioHalAvailable && !installedCameraPluginAvailable {
+        if let cameraExtensionActivationFailureReason {
             systemPublishNote = publishToSystem
-                ? "System microphone integration enabled. Camera integration requires a provisioning profile with System Extension capability for the camera extension."
-                : "System microphone integration is ready. Camera integration requires a provisioning profile with System Extension capability (https://developer.apple.com/system-extensions/)."
+                ? "System microphone integration enabled. Camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). Legacy camera DAL is unsupported; use OBS Virtual Camera for camera apps."
+                : "System microphone integration is ready. Camera extension activation is unavailable (\(cameraExtensionActivationFailureReason)). Legacy camera DAL is unsupported; use OBS Virtual Camera for camera apps."
             return
         }
 
-        if !installedAudioHalAvailable && installedCameraPluginAvailable {
+        if !bundledCameraExtensionAvailable {
             systemPublishNote = publishToSystem
-                ? "System camera integration enabled via DAL fallback (limited). Microphone integration requires the Kinect Audio HAL plugin."
-                : "System camera integration is ready via DAL fallback (limited). Note: DAL cameras are blocked on macOS 12.1+. Microphone integration requires the Kinect Audio HAL plugin."
+                ? "System microphone integration enabled. Camera integration requires the bundled camera extension and signed provisioning."
+                : "System microphone integration is ready. Camera integration requires the bundled camera extension and a provisioning profile with System Extension capability."
             return
         }
 
-        if publishToSystem {
-            if let cameraExtensionActivationFailureReason {
-                systemPublishNote = "System camera/microphone publishing enabled via DAL fallback (\(systemPublishedCameraName) / \(systemPublishedMicName)). Camera extension activation is unavailable: \(cameraExtensionActivationFailureReason)"
-            } else {
-                systemPublishNote = "System camera/microphone publishing enabled (\(systemPublishedCameraName) / \(systemPublishedMicName))."
-            }
-        } else {
-            if let cameraExtensionActivationFailureReason {
-                systemPublishNote = "System camera/microphone integration is ready via DAL fallback (\(systemPublishedCameraName) / \(systemPublishedMicName)). Camera extension activation is unavailable: \(cameraExtensionActivationFailureReason)"
-            } else {
-                systemPublishNote = "System camera/microphone integration is ready (\(systemPublishedCameraName) / \(systemPublishedMicName))."
-            }
-        }
+        systemPublishNote = publishToSystem
+            ? "System microphone integration enabled. Camera extension is available but not active yet; use OBS Virtual Camera until it is active."
+            : "System microphone integration is ready. Camera extension is not active yet; use OBS Virtual Camera until it is active."
     }
 
     private func refreshOBSIntegrationStatus() {
@@ -1827,7 +1767,6 @@ final class KinectManager: ObservableObject {
     // codesign can mutate a writable copy before the final privileged install.
     private static func runSystemIntegrationInstall(
         audioHalSourcePath: String,
-        cameraDalSourcePath: String?,
         appFrameworksPath: String?,
         firmwareSourcePath: String?,
         codesignIdentity: String,
@@ -1838,24 +1777,21 @@ final class KinectManager: ObservableObject {
         var commands: [String] = []
         let effectiveCodesignIdentity = codesignIdentity.isEmpty ? "-" : codesignIdentity
         let destinationHalPath: String
-        let destinationDalPath: String
         let destinationPreferencesPath: String
         switch installScope {
         case .system:
             destinationHalPath = "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-            destinationDalPath = "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
             destinationPreferencesPath = "/Library/Preferences/com.mackinect.integration.plist"
         case .user:
             let home = NSHomeDirectory()
             destinationHalPath = home + "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver"
-            destinationDalPath = home + "/Library/CoreMediaIO/Plug-Ins/DAL/KinectCameraDAL.plugin"
             destinationPreferencesPath = home + "/Library/Preferences/com.mackinect.integration.plist"
         }
 
         // Use mktemp-created staging directories inside the privileged shell so
         // the install does not rely on predictable /tmp paths that another
         // local process could pre-create or race.
-        commands.append("cleanup() { [ -n \"${STAGED_DAL_ROOT:-}\" ] && /bin/rm -rf \"$STAGED_DAL_ROOT\"; [ -n \"${STAGED_HAL_ROOT:-}\" ] && /bin/rm -rf \"$STAGED_HAL_ROOT\"; }")
+        commands.append("cleanup() { [ -n \"${STAGED_HAL_ROOT:-}\" ] && /bin/rm -rf \"$STAGED_HAL_ROOT\"; }")
         commands.append("trap cleanup EXIT")
         commands.append("STAGED_TMP_BASE=\"${TMPDIR:-/tmp}\"")
         commands.append("STAGED_HAL_ROOT=$(/usr/bin/mktemp -d \"${STAGED_TMP_BASE%/}/KinectAudioHAL-install.XXXXXX\")")
@@ -1915,57 +1851,6 @@ done
         commands.append("/bin/rm -rf \(shellQuote(destinationHalPath))")
         commands.append("/usr/bin/ditto \"$STAGED_HAL\" \(shellQuote(destinationHalPath))")
 
-        if let cameraDalSourcePath {
-            commands.append("STAGED_DAL_ROOT=$(/usr/bin/mktemp -d \"${STAGED_TMP_BASE%/}/KinectCameraDAL-install.XXXXXX\")")
-            commands.append("STAGED_DAL_PLUGIN=\"$STAGED_DAL_ROOT/KinectCameraDAL.plugin\"")
-            commands.append("STAGED_DAL_FRAMEWORKS=\"$STAGED_DAL_PLUGIN/Contents/Frameworks\"")
-            commands.append("STAGED_DAL_BINARY=\"$STAGED_DAL_PLUGIN/Contents/MacOS/KinectCameraDAL\"")
-            commands.append("/usr/bin/ditto \(shellQuote(cameraDalSourcePath)) \"$STAGED_DAL_PLUGIN\"")
-            if let appFrameworksPath {
-                commands.append("/bin/mkdir -p \"$STAGED_DAL_FRAMEWORKS\"")
-                let frameworkCopyScript = """
-if [ -d \(shellQuote(appFrameworksPath)) ]; then \
-for pattern in libfreenect.0*.dylib libfreenect2*.dylib libusb-1.0*.dylib libturbojpeg*.dylib; do \
-for lib in \(shellQuote(appFrameworksPath))/$pattern; do \
-[ -e "$lib" ] || continue; \
-/usr/bin/ditto "$lib" "$STAGED_DAL_FRAMEWORKS"/$(basename "$lib"); \
-done; \
-done; \
-fi
-"""
-                commands.append(frameworkCopyScript)
-            }
-            commands.append("if [ -f \"$STAGED_DAL_BINARY\" ]; then /usr/bin/install_name_tool -add_rpath @loader_path/../Frameworks \"$STAGED_DAL_BINARY\" >/dev/null 2>&1 || true; fi")
-            commands.append("if [ -f \"$STAGED_DAL_BINARY\" ]; then /usr/bin/install_name_tool -change /opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib @rpath/libusb-1.0.0.dylib \"$STAGED_DAL_BINARY\" || true; fi")
-            commands.append("if [ -f \"$STAGED_DAL_BINARY\" ]; then /usr/bin/install_name_tool -change /opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.0.dylib @rpath/libturbojpeg.0.dylib \"$STAGED_DAL_BINARY\" || true; fi")
-            let dalLibraryFixupScript = """
-for lib in "$STAGED_DAL_FRAMEWORKS"/libfreenect*.dylib; do \
-[ -e "$lib" ] || continue; \
-base=$(basename "$lib"); \
-/usr/bin/install_name_tool -id @loader_path/$base "$lib" || true; \
-/usr/bin/install_name_tool -change @executable_path/../Frameworks/libusb-1.0.0.dylib @loader_path/libusb-1.0.0.dylib "$lib" || true; \
-done; \
-for lib in "$STAGED_DAL_FRAMEWORKS"/libfreenect2*.dylib; do \
-[ -e "$lib" ] || continue; \
-base=$(basename "$lib"); \
-/usr/bin/install_name_tool -id @loader_path/$base "$lib" || true; \
-/usr/bin/install_name_tool -change @executable_path/../Frameworks/libusb-1.0.0.dylib @loader_path/libusb-1.0.0.dylib "$lib" || true; \
-/usr/bin/install_name_tool -change @executable_path/../Frameworks/libturbojpeg.0.dylib @loader_path/libturbojpeg.0.dylib "$lib" || true; \
-done; \
-for lib in "$STAGED_DAL_FRAMEWORKS"/libusb-1.0*.dylib "$STAGED_DAL_FRAMEWORKS"/libturbojpeg*.dylib; do \
-[ -e "$lib" ] || continue; \
-base=$(basename "$lib"); \
-/usr/bin/install_name_tool -id @loader_path/$base "$lib" || true; \
-done
-"""
-            commands.append(dalLibraryFixupScript)
-            commands.append("/usr/bin/codesign --force --deep --sign \(shellQuote(effectiveCodesignIdentity)) --timestamp=none \"$STAGED_DAL_PLUGIN\"")
-            commands.append("/usr/bin/codesign --verify --verbose=2 --deep \"$STAGED_DAL_PLUGIN\"")
-            commands.append("/bin/mkdir -p \(shellQuote((destinationDalPath as NSString).deletingLastPathComponent))")
-            commands.append("/bin/rm -rf \(shellQuote(destinationDalPath))")
-            commands.append("/usr/bin/ditto \"$STAGED_DAL_PLUGIN\" \(shellQuote(destinationDalPath))")
-        }
-
         commands.append("/bin/mkdir -p \(shellQuote((destinationPreferencesPath as NSString).deletingLastPathComponent))")
         commands.append("/usr/bin/defaults write \(shellQuote(destinationPreferencesPath)) SystemCameraStream -int \(systemCameraStreamValue)")
         commands.append("/usr/bin/defaults write \(shellQuote(destinationPreferencesPath)) SystemMicrophoneMode -int \(systemMicModeValue)")
@@ -1976,12 +1861,12 @@ done
         case .system:
             return runPrivilegedShellCommand(
                 commands: commands,
-                successMessage: "System integration installed. You can now enable system publish."
+                successMessage: "Audio HAL installed. You can now enable system publish."
             )
         case .user:
             return runUserShellCommand(
                 commands: commands,
-                successMessage: "User-domain integration installed in ~/Library. Log out or restart if CoreAudio does not load it; ad-hoc bundles may still be ignored by macOS, so use OBS Virtual Camera as the reliable camera fallback."
+                successMessage: "User-domain audio HAL installed in ~/Library. Log out or restart if CoreAudio does not load it; ad-hoc bundles may still be ignored by macOS, so use OBS Virtual Camera as the reliable camera fallback."
             )
         }
     }

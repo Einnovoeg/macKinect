@@ -10,16 +10,6 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_Swift_FLAGS="-module-cache-path ${MODULE_CACHE_DIR}"
 
-if [[ "${1:-}" == "--legacy" ]]; then
-  shift
-  APP_BIN="${BUILD_DIR}/kinect-control-center"
-  cmake --build "${BUILD_DIR}" --target kinect-control-center -j4
-  export DYLD_LIBRARY_PATH="${SCRIPT_DIR}/../libfreenect/build/lib:${DYLD_LIBRARY_PATH:-}"
-  echo "Launching legacy Kinect Control Center..."
-  echo "Binary: ${APP_BIN}"
-  exec "${APP_BIN}" "$@"
-fi
-
 APP_BUNDLE="${BUILD_DIR}/macKinect.app"
 CLANG_MODULE_CACHE_PATH="${MODULE_CACHE_DIR}" cmake --build "${BUILD_DIR}" --target macKinect -j4
 

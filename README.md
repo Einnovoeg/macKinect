@@ -171,7 +171,7 @@ build-control-center/macKinect.app/Contents/MacOS/macKinect --integration-status
 ```
 
 * `--list` prints connected Kinect devices
-* `--integration-status` reports whether the audio HAL, camera DAL, camera extension and OBS virtual camera are installed or published, and explains what needs approval
+* `--integration-status` reports whether the audio HAL, camera extension and OBS virtual camera are installed or published, and explains what needs approval
 
 The included smoke test runs the same checks:
 
@@ -203,7 +203,7 @@ The preview panel shows:
 
 * A stream selector and Capture Image and Record Video buttons at the top
 * The live video with small status badges overlaid in the corner, such as Connected, Streaming RGB or REC
-* A bottom row with Mic, Scanner, DAL and HAL tiles that summarize system state
+* A bottom row with Mic, Scanner, Camera and HAL tiles that summarize system state
 * When tracking is enabled and Show Overlay is on, face boxes and body joints are drawn on top of the RGB image
 
 Use the stream selector to switch between RGB, infrared and depth. Tracking works best with RGB. Infrared preview is converted to RGB for display so Vision can still run on it.
@@ -212,18 +212,19 @@ Use the stream selector to switch between RGB, infrared and depth. Tracking work
 
 macKinect can optionally make the Kinect available to other macOS apps. This is separate from the live preview inside macKinect.
 
-There are three pieces:
+There are two supported pieces:
 
 * **KinectAudioHAL.driver** is a CoreAudio HAL plugin that publishes a Kinect microphone to the system. It works best with Kinect v1, which actually has a microphone array. Kinect v2 has no microphone in the current backend.
-* **KinectCameraDAL.plugin** is a legacy CoreMediaIO DAL plugin. It is a fallback for older macOS versions and is blocked by security policy on macOS 12.1 and newer on many machines.
-* **com.mackinect.app.cameraextension.systemextension** is the modern Camera Extension. This is the preferred camera path, but it only activates when the app is signed with a valid Apple Developer certificate and a provisioning profile that includes the System Extension capability, and after the user approves it in System Settings under General, Login Items and Extensions, Camera Extensions.
+* **com.mackinect.app.cameraextension.systemextension** is the Camera Extension. This is the only supported native camera path, but it only activates when the app is signed with a valid Apple Developer certificate and a provisioning profile that includes the System Extension capability, and after the user approves it in System Settings under General, Login Items and Extensions, Camera Extensions.
 
-On an ad hoc signed build, both the app and the install script install the DAL and HAL into your user library (`~/Library`) without sudo. macOS may still ignore ad hoc signed bundles; the app will suggest using OBS Virtual Camera as the practical webcam path.
+The legacy CoreMediaIO DAL plugin (`KinectCameraDAL.plugin`) was removed. It is not built, bundled, or installed, and it is not supported. Use the camera extension or OBS Virtual Camera for camera apps.
+
+On an ad hoc signed build, both the app and the install script install the audio HAL into your user library (`~/Library`) without sudo. macOS may still ignore ad hoc signed HAL bundles; the app will suggest using OBS Virtual Camera as the practical webcam path.
 
 To install:
 
-* Open the System workspace in the app and click Install Integration. Signed builds ask for administrator approval and copy to `/Library`; ad hoc builds copy to `~/Library` without a password. The installer stages copies to a secure temporary directory, fixes rpaths for bundled libraries, signs the bundles, verifies with `codesign --verify`, and then copies them into place.
-* Or run `./install-system-integration.sh` from Terminal. It uses the same rule: signed builds install to `/Library` with sudo, ad hoc builds install to `~/Library` without sudo.
+* Open the System workspace in the app and click Install Integration. Signed builds ask for administrator approval and copy to `/Library`; ad hoc builds copy to `~/Library` without a password. The installer stages a copy of the audio HAL to a secure temporary directory, fixes rpaths for bundled libraries, signs the bundle, verifies with `codesign --verify`, and then copies it into place.
+* Or run `./install-system-integration.sh` from Terminal. It installs the audio HAL with the same rule: signed builds install to `/Library` with sudo, ad hoc builds install to `~/Library` without sudo.
 
 To check status, look at the badges in the System tab or run:
 
@@ -286,7 +287,9 @@ For a release style bundle that you can copy to another Mac:
 ./package-app.sh
 ```
 
-This writes a DMG and a ZIP to `dist/` and a SHA256 checksum next to them. It signs the bundle if `MACOS_SIGN_IDENTITY` is set, otherwise it ad hoc signs. For a fully signed installer package, also set `MACOS_PKG_SIGN_IDENTITY` and run `./package-installer.sh`.
+This writes a DMG and a ZIP to `dist/` and a SHA256 checksum next to them. It signs the bundle if `MACOS_SIGN_IDENTITY` is set, otherwise it ad hoc signs.
+
+A `.pkg` installer is not provided, and unsigned `.pkg` installer creation is not supported. Distribute the app package (ZIP or DMG).
 
 Ad hoc signed builds run locally, but system extension activation and notarization require a real Apple Developer identity and provisioning.
 
@@ -306,12 +309,12 @@ If you hit a bug that is not listed here, please open an issue with macOS versio
 
 macKinect works well for local preview, capture and OBS virtual camera streaming, but several parts are incomplete or need more real-hardware testing. This section is honest about what does not work yet.
 
-* **Native camera publishing needs signing and approval.** The camera extension only activates with a valid Apple Developer identity, provisioning profile and the Camera Extension entitlement, plus approval in System Settings. Ad hoc builds may be ignored by macOS even when the DAL or HAL is installed in `~/Library`. Use OBS Virtual Camera as the reliable camera path unless `--integration-status` reports the camera extension as active.
+* **Native camera publishing needs signing and approval.** The camera extension only activates with a valid Apple Developer identity, provisioning profile and the Camera Extension entitlement, plus approval in System Settings. Ad hoc builds may be ignored by macOS even when the HAL is installed in `~/Library`. The legacy DAL plugin was removed and is unsupported. Use OBS Virtual Camera as the reliable camera path unless `--integration-status` reports the camera extension as active.
 * **Kinect v1 audio needs a firmware file.** The direct microphone path and the system HAL need a user-supplied `audios.bin`. Kinect v2 has no audio implementation in this backend, so the microphone is unavailable on v2.
 * **Kinect v1 motor and LED controls are disabled.** The motor subdevice can crash on current macOS/libusb setups, so the backend no longer claims `FREENECT_DEVICE_MOTOR`. Tilt and LED controls will not move the sensor until that libfreenect path is made reliable.
 * **Tracking is not a native Kinect skeleton.** Face, body and hand poses come from Apple Vision on RGB. Depth fusion lifts 2D joints to 3D, and estimated trackers fill gaps when Vision misses body parts; accuracy is limited by the RGB view, lighting and calibration. OSC tracker export targets VRChat-style receivers but needs more testing with real avatars and OSC listeners.
 * **Scan registration is experimental.** Multi-scan ICP merging is best-effort and can fail or drift on fast motion, repeated textures or large viewpoint changes. Point cloud formats and session loading are supported, but overlap tuning still needs real scans.
-* **Release signing is ad hoc unless a signing identity is provided.** Release ZIP/DMG assets are not notarized unless built with an Apple Developer identity. On another Mac, right-click Open or clear the quarantine flag if Gatekeeper blocks the app. The optional `.pkg` is unsigned unless `MACOS_PKG_SIGN_IDENTITY` is set.
+* **Release signing is ad hoc unless a signing identity is provided.** Release ZIP/DMG assets are not notarized unless built with an Apple Developer identity. On another Mac, right-click Open or clear the quarantine flag if Gatekeeper blocks the app. No `.pkg` installer is built; unsigned `.pkg` installers are not supported.
 * **Hardware coverage is small.** Kinect v1 and v2 behavior differs across macOS releases, USB controllers and firmware revisions. Several features are built from SDK expectations and need broader device testing.
 
 Help is wanted. If you can test a sensor, fix one of these gaps, improve documentation or add a regression test, please open an issue or pull request. Bug reports with macOS version, Kinect model, steps to reproduce and `--integration-status` output are very useful.

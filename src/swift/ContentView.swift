@@ -208,7 +208,7 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 infoTile(title: "Mic", value: manager.unifiedMicrophoneStatus)
                 infoTile(title: "Scanner", value: manager.scannerBusy ? "Capturing" : "Ready")
-                infoTile(title: "DAL", value: manager.systemCameraDalInstalled ? "Installed" : "Missing")
+                infoTile(title: "Camera", value: manager.systemCameraExtensionActive ? "Active" : (manager.systemCameraExtensionInstalled ? "Installed" : (manager.systemCameraExtensionAvailable ? "Bundled" : "Off")))
                 infoTile(title: "HAL", value: manager.systemAudioHalInstalled ? "Installed" : "Missing")
             }
         }
@@ -850,9 +850,9 @@ struct ContentView: View {
                             help: "The modern macOS camera system extension path. Active means the extension is approved and currently allowed to publish a camera."
                         )
                         statusBadge(
-                            "DAL \(manager.systemCameraDalInstalled ? "Installed" : "Missing")",
-                            color: manager.systemCameraDalInstalled ? .green : .gray,
-                            help: "Legacy CoreMediaIO DAL camera plugin. This is the older fallback camera path and may be ignored by recent macOS releases."
+                            "DAL Unsupported",
+                            color: .gray,
+                            help: "Legacy CoreMediaIO DAL camera plugin was removed. Use the camera extension or OBS Virtual Camera for camera apps."
                         )
                         statusBadge(
                             "Camera \(manager.systemCameraPublished ? "Published" : "Not Published")",
@@ -930,7 +930,7 @@ struct ContentView: View {
                         .foregroundStyle(.white.opacity(0.65))
                         .help("Explains what the selected system microphone mode exposes to other macOS apps.")
 
-                    if manager.systemCameraExtensionAvailable || manager.systemCameraDalInstalled || manager.systemCameraPublished {
+                    if manager.systemCameraExtensionAvailable || manager.systemCameraPublished {
                         Picker("System Camera Stream", selection: Binding(
                             get: { manager.systemCameraStreamType },
                             set: { value in
@@ -1125,7 +1125,7 @@ struct ContentView: View {
         if manager.systemCameraPublished || manager.systemMicPublished {
             return "Published"
         }
-        if manager.systemCameraDalInstalled || manager.systemAudioHalInstalled || manager.systemCameraExtensionInstalled {
+        if manager.systemAudioHalInstalled || manager.systemCameraExtensionInstalled {
             return "Installed"
         }
         return "Inactive"

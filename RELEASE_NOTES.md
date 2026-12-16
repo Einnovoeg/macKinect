@@ -1,5 +1,15 @@
 # Release Notes
 
+## Unreleased
+
+### Removed legacy paths
+
+- Removed the old C++ preview and OpenGL control apps. The Swift app is the only supported app.
+- Removed the legacy `KinectCameraDAL.plugin` from the build, package and install script. The app and docs mark it unsupported; use the camera extension or OBS Virtual Camera.
+- Removed `package-installer.sh` and the unsigned `.pkg` installer path. Use the ZIP/DMG app package.
+
+---
+
 ## macKinect 2.0
 
 Release date: 2026-12-15
