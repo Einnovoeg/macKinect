@@ -124,6 +124,44 @@
   return result;
 }
 
+- (NSDictionary *)backendDiagnostics {
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+
+  auto v1 = CreateKinectV1Backend();
+  if (v1) {
+    const ProbeResult probe = v1->probe();
+#if defined(KINECT_HAVE_LIBFREENECT) && KINECT_HAVE_LIBFREENECT
+    const BOOL v1Compiled = YES;
+#else
+    const BOOL v1Compiled = NO;
+#endif
+    NSString *detail = probe.detail.empty() ? @"" : [NSString stringWithUTF8String:probe.detail.c_str()];
+    result[@"v1"] = @{
+      @"compiled": @(v1Compiled),
+      @"ready": @(probe.available),
+      @"detail": detail ?: @""
+    };
+  }
+
+  auto v2 = CreateKinectV2Backend();
+  if (v2) {
+    const ProbeResult probe = v2->probe();
+#if defined(KINECT_HAVE_LIBFREENECT2) && KINECT_HAVE_LIBFREENECT2
+    const BOOL v2Compiled = YES;
+#else
+    const BOOL v2Compiled = NO;
+#endif
+    NSString *detail = probe.detail.empty() ? @"" : [NSString stringWithUTF8String:probe.detail.c_str()];
+    result[@"v2"] = @{
+      @"compiled": @(v2Compiled),
+      @"ready": @(probe.available),
+      @"detail": detail ?: @""
+    };
+  }
+
+  return result;
+}
+
 - (NSArray<NSString *> *)listDevices {
   if (!_backend) {
     return @[];

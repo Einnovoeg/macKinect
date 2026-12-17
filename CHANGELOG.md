@@ -8,6 +8,7 @@ All notable changes to `macKinect` are documented in this file.
 - Removed the legacy CoreMediaIO DAL plugin from the CMake build, app bundle, system integration install script and Swift UI. The UI and docs now mark the DAL path as unsupported.
 - Removed `package-installer.sh`; unsigned `.pkg` installers are not supported.
 - Updated the macOS build workflow to reject packages that still contain the legacy DAL plugin directory.
+- Added `--doctor` to print macOS, app, signing, backend, plugin and device state with serials and personal paths hidden. The macOS build workflow now checks its output.
 
 ## 2.0.0 - 2026-12-15
 

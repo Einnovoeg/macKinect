@@ -66,7 +66,7 @@ cd macKinect
 open build-smoke/macKinect.app
 ```
 
-`run-test.sh` configures with CMake, builds the app, and runs a smoke check that prints `--help`, `--version`, `--list` and `--integration-status`. If that script passes, your toolchain is healthy and you can move on to the detailed steps.
+`run-test.sh` configures with CMake, builds the app, and runs a smoke check that prints `--help`, `--version`, `--list`, `--integration-status` and `--doctor`. If that script passes, your toolchain is healthy and you can move on to the detailed steps.
 
 ## Building from scratch in detail
 
@@ -170,10 +170,12 @@ build-control-center/macKinect.app/Contents/MacOS/macKinect --help
 build-control-center/macKinect.app/Contents/MacOS/macKinect --version
 build-control-center/macKinect.app/Contents/MacOS/macKinect --list
 build-control-center/macKinect.app/Contents/MacOS/macKinect --integration-status
+build-control-center/macKinect.app/Contents/MacOS/macKinect --doctor
 ```
 
 * `--list` prints connected Kinect devices
 * `--integration-status` reports whether the audio HAL, camera extension and OBS virtual camera are installed or published, and explains what needs approval
+* `--doctor` prints macOS, app, signing, backend, plugin and device state. It hides device serials and personal paths so you can attach the output to a bug report.
 
 The included smoke test runs the same checks:
 
@@ -195,7 +197,7 @@ The workflow runs on an Apple Silicon `macos-26` runner and does these checks:
 4. Runs `./package-app.sh` to build and ad hoc sign `macKinect.app`, then creates the versioned ZIP, DMG and SHA256 checksum file.
 5. Checks that there is exactly one ZIP, one DMG and one checksum file for the version in `VERSION`. It also checks that the checksum file lists bare filenames and passes `shasum -a 256 -c`.
 6. Extracts the ZIP and checks the staged package: the app bundle exists, `Documentation/README.md` and the license files exist, `InstallSystemIntegration.command` is executable, the audio HAL plugin and camera extension exist, the app icon and `libfreenect`/`libfreenect2` dylibs exist, the old `DAL` directory is absent, and `audios.bin` is not included.
-7. Verifies the app bundle with `codesign --verify --deep`, checks that the `Info.plist` version and `--version` output match `VERSION`, and checks that the main binary contains the `arm64` architecture.
+7. Verifies the app bundle with `codesign --verify --deep`, checks that the `Info.plist` version and `--version` output match `VERSION`, checks that the main binary contains the `arm64` architecture, and runs `--doctor` to check the required sections and reject `/Users/...` personal paths or unhidden serial fields.
 8. Verifies the DMG checksum, mounts the DMG read-only, checks its app layout and docs, verifies its app signature, and compares the main binary hash with the app from the ZIP.
 9. Uploads the ZIP, DMG and checksum as the temporary `macKinect-build-<run_number>` artifact.
 
@@ -209,7 +211,7 @@ Before you start:
 
 * [ ] Use a Kinect sensor with its external power supply connected. Use a stable USB connection; Kinect v2 needs USB 3.
 * [ ] Close other apps that may use the Kinect. Turn off **Publish to macOS Apps** or click **Release Hardware** before you test direct preview.
-* [ ] Run `macKinect --list` and `macKinect --integration-status` and save the output.
+* [ ] Run `macKinect --list`, `macKinect --integration-status` and `macKinect --doctor` and save the output.
 
 ### Kinect v1 checklist
 
@@ -246,7 +248,7 @@ Before you start:
 * [ ] Test the OBS fallback: launch OBS Virtual Camera from the app, keep the preview streaming, choose OBS Virtual Camera in another app, and check the full frame.
 * [ ] Toggle publish and release hardware several times. Reconnect the sensor after sleep/wake and start a new stream to check recovery.
 
-If an item fails, open a GitHub issue with the checklist item, what you expected, what happened, the diagnostics log from the app and the `--integration-status` output. Reports from different macOS versions, Macs and USB setups are very useful.
+If an item fails, open a GitHub issue with the checklist item, what you expected, what happened, the diagnostics log from the app, the `--doctor` output and the `--integration-status` output. Reports from different macOS versions, Macs and USB setups are very useful.
 
 ## How to use the app
 

@@ -31,6 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Modern API: discover and select devices across both generations.
 - (NSArray<NSDictionary *> *)discoverDevices;
+- (NSDictionary *)backendDiagnostics;
 - (BOOL)openDeviceWithGeneration:(NSInteger)generation serial:(NSString *)serial;
 
 - (NSArray<NSString *> *)listDevices;

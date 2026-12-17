@@ -2428,6 +2428,48 @@ done
         }
     }
 
+    /// Returns a privacy-safe signing summary for `--doctor`.
+    /// Certificate names, team identifiers and file paths are not included.
+    func doctorSigningSummary() -> [String: String] {
+        let fileManager = FileManager.default
+        let appBundlePath = Bundle.main.bundlePath
+        let extensionBundlePath = appBundlePath + "/Contents/Library/SystemExtensions/\(systemCameraExtensionIdentifier).systemextension"
+        let hasBundledExtension = fileManager.fileExists(atPath: extensionBundlePath)
+        let installedHalPath = fileManager.fileExists(atPath: systemAudioHalPath)
+            ? systemAudioHalPath
+            : (fileManager.fileExists(atPath: userAudioHalPath) ? userAudioHalPath : nil)
+
+        let appSigning = Self.currentCodeSigningInfo(bundlePath: appBundlePath)
+        let extensionSigning = hasBundledExtension ? Self.currentCodeSigningInfo(bundlePath: extensionBundlePath) : nil
+        let halSigning = installedHalPath.flatMap { Self.currentCodeSigningInfo(bundlePath: $0) }
+        let activationReady = hasBundledExtension && Self.cameraExtensionActivationFailureReason(
+            appBundlePath: appBundlePath,
+            extensionBundlePath: extensionBundlePath
+        ) == nil
+
+        return [
+            "app": Self.doctorSigningLabel(appSigning, exists: true),
+            "app_team": appSigning?.teamIdentifier == nil ? "missing" : "present",
+            "camera_extension": hasBundledExtension ? Self.doctorSigningLabel(extensionSigning, exists: true) : "not bundled",
+            "camera_extension_team": extensionSigning?.teamIdentifier == nil ? "missing" : "present",
+            "camera_extension_activation": activationReady ? "ready" : "blocked",
+            "audio_hal": installedHalPath == nil ? "not installed" : Self.doctorSigningLabel(halSigning, exists: true),
+            "audio_hal_team": halSigning?.teamIdentifier == nil ? "missing" : "present"
+        ]
+    }
+
+    private static func doctorSigningLabel(_ info: BundleCodeSigningInfo?, exists: Bool) -> String {
+        guard exists else { return "missing" }
+        guard let info else { return "unknown" }
+        if info.isAdHoc { return "ad hoc" }
+        let prefix = info.authority?
+            .split(separator: ":", maxSplits: 1, omittingEmptySubsequences: true)
+            .first
+            .map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return prefix.isEmpty ? "signed" : prefix
+    }
+
     var diagnosticsLogPath: String {
         DiagnosticsLogger.shared.logFileURL.path
     }

@@ -65,5 +65,6 @@ echo "==> Smoke tests"
 "${APP_BINARY}" --version
 "${APP_BINARY}" --list
 "${APP_BINARY}" --integration-status
+"${APP_BINARY}" --doctor
 
 echo "Smoke tests passed."

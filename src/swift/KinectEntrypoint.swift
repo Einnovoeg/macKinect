@@ -12,6 +12,7 @@ private struct CliOptions {
     var showHelp = false
     var showVersion = false
     var listDevices = false
+    var showDoctor = false
     var runPreview = false
     var showIntegrationStatus = false
     var installIntegration = false
@@ -31,6 +32,7 @@ Usage: \(program) [options]
 Options:
   --gui               Run the graphical interface (default)
   --list              List connected devices
+  --doctor            Print macOS, app, signing, backend, plugin and device state with serials and personal paths hidden
   --preview [sec]     Run a CLI preview for N seconds
   --version           Print the app version
   --integration-status  Show system camera/microphone integration status
@@ -93,6 +95,13 @@ private func parseOptions(arguments: [String]) -> CliOptions? {
 
         if arg == "--list" {
             options.listDevices = true
+            options.runGui = false
+            i += 1
+            continue
+        }
+
+        if arg == "--doctor" {
+            options.showDoctor = true
             options.runGui = false
             i += 1
             continue
@@ -207,6 +216,90 @@ private func printIntegrationStatus(manager: KinectManager) {
     }
 }
 
+/// Removes the current user's home path and any other /Users/<name> path from
+/// doctor output so reports do not leak local account names.
+private func redactPersonalPaths(_ text: String) -> String {
+    guard !text.isEmpty else { return text }
+    var result = text
+    let home = NSHomeDirectory()
+    if !home.isEmpty {
+        result = result.replacingOccurrences(of: home, with: "~")
+    }
+    if let regex = try? NSRegularExpression(pattern: "/Users/[^/\\s]+") {
+        let range = NSRange(result.startIndex..., in: result)
+        result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "~")
+    }
+    return result
+}
+
+private func printDoctorReport() {
+    let manager = KinectManager()
+    manager.refreshDevices()
+    manager.refreshSystemIntegrationStatus()
+
+    let bridge = KinectBridge.sharedInstance()
+    let signing = manager.doctorSigningSummary()
+    let backend = bridge.backendDiagnostics()
+
+    #if arch(arm64)
+    let architecture = "arm64"
+    #elseif arch(x86_64)
+    let architecture = "x86_64"
+    #else
+    let architecture = "unknown"
+    #endif
+
+    print("macKinect Doctor")
+    print("macOS:")
+    print("  version: \(redactPersonalPaths(ProcessInfo.processInfo.operatingSystemVersionString))")
+    print("  architecture: \(architecture)")
+    print("App:")
+    print("  version: \(currentAppVersion())")
+    print("  bundle id: \(Bundle.main.bundleIdentifier ?? "unknown")")
+    print("Signing:")
+    print("  app: \(signing["app"] ?? "unknown")")
+    print("  app team identifier: \(signing["app_team"] ?? "missing")")
+    print("  camera extension: \(signing["camera_extension"] ?? "unknown")")
+    print("  camera extension team identifier: \(signing["camera_extension_team"] ?? "missing")")
+    print("  camera extension activation: \(signing["camera_extension_activation"] ?? "unknown")")
+    print("  audio HAL: \(signing["audio_hal"] ?? "unknown")")
+    print("  audio HAL team identifier: \(signing["audio_hal_team"] ?? "missing")")
+    print("Backend:")
+    for (key, label) in [("v1", "Kinect v1"), ("v2", "Kinect v2")] {
+        let entry = backend[key] as? [String: Any]
+        let compiled = (entry?["compiled"] as? Bool) ?? false
+        let ready = (entry?["ready"] as? Bool) ?? false
+        let detail = redactPersonalPaths((entry?["detail"] as? String) ?? "not available")
+        print("  \(label): compiled=\(compiled ? "yes" : "no") ready=\(ready ? "yes" : "no") detail=\(detail)")
+    }
+
+    let fileManager = FileManager.default
+    let bundledHal = Bundle.main.builtInPlugInsPath.map {
+        fileManager.fileExists(atPath: ($0 as NSString).appendingPathComponent("HAL/KinectAudioHAL.driver"))
+    } ?? false
+    let systemHal = fileManager.fileExists(atPath: "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver")
+    let userHal = fileManager.fileExists(atPath: NSHomeDirectory() + "/Library/Audio/Plug-Ins/HAL/KinectAudioHAL.driver")
+    let halDomain = systemHal ? "system" : (userHal ? "user" : "none")
+
+    print("Plugins:")
+    print("  audio HAL: bundled=\(bundledHal ? "yes" : "no") installed=\(halDomain) published=\(manager.systemMicPublished ? "yes" : "no")")
+    print("  camera extension: bundled=\(manager.systemCameraExtensionAvailable ? "yes" : "no") installed=\(manager.systemCameraExtensionInstalled ? "yes" : "no") active=\(manager.systemCameraExtensionActive ? "yes" : "no") awaiting approval=\(manager.systemCameraExtensionAwaitingApproval ? "yes" : "no") published=\(manager.systemCameraPublished ? "yes" : "no")")
+    print("  legacy camera DAL: unsupported (removed)")
+    print("  OBS: installed=\(manager.obsInstalled ? "yes" : "no") plugin=\(manager.obsKinectPluginInstalled ? "yes" : "no") virtual camera=\(manager.obsVirtualCameraPublished ? "yes" : "no")")
+
+    print("Devices:")
+    let v1Devices = manager.devices.filter { $0.generation == 1 }
+    let v2Devices = manager.devices.filter { $0.generation == 2 }
+    print("  Kinect v1: \(v1Devices.count) device(s)")
+    for index in v1Devices.indices {
+        print("    - Kinect v1 #\(index + 1) (serial hidden)")
+    }
+    print("  Kinect v2: \(v2Devices.count) device(s)")
+    for index in v2Devices.indices {
+        print("    - Kinect v2 #\(index + 1) (serial hidden)")
+    }
+}
+
 private func waitFor(timeout seconds: TimeInterval, until condition: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
@@ -221,6 +314,11 @@ private func waitFor(timeout seconds: TimeInterval, until condition: () -> Bool)
 private func runCli(options: CliOptions) -> Int32 {
     if options.showVersion {
         print(currentAppVersion())
+        return 0
+    }
+
+    if options.showDoctor {
+        printDoctorReport()
         return 0
     }
 

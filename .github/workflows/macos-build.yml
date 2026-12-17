@@ -139,6 +139,20 @@ jobs:
           check_app "$APP"
           "$APP/Contents/MacOS/macKinect" --version | /usr/bin/grep -Fx "$VERSION"
 
+          DOCTOR_OUTPUT="$("$APP/Contents/MacOS/macKinect" --doctor)"
+          printf '%s\n' "$DOCTOR_OUTPUT"
+          for section in "macOS:" "App:" "Signing:" "Backend:" "Plugins:" "Devices:"; do
+            printf '%s\n' "$DOCTOR_OUTPUT" | /usr/bin/grep -Fx "$section"
+          done
+          if printf '%s\n' "$DOCTOR_OUTPUT" | /usr/bin/grep -Eq '/Users/[^/[:space:]]+'; then
+            echo "Doctor output contains a personal path." >&2
+            exit 1
+          fi
+          if printf '%s\n' "$DOCTOR_OUTPUT" | /usr/bin/grep -E 'serial:' | /usr/bin/grep -vq 'serial hidden'; then
+            echo "Doctor output may contain a device serial." >&2
+            exit 1
+          fi
+
           # Validate the DMG checksum, mount it read-only and check the staged app.
           /usr/bin/hdiutil verify "$DMG_PATH"
           /usr/bin/hdiutil attach -nobrowse -readonly -noverify -mountpoint "$MOUNT_POINT" "$DMG_PATH"
