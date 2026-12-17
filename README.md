@@ -11,6 +11,8 @@ This README starts from zero. If you clone this repository on a fresh Mac, follo
 * Quick start from a fresh clone
 * Building from scratch in detail
 * Running and verifying the build
+* macOS build workflow checks
+* Hardware validation checklist
 * How to use the app
 * System camera and microphone integration
 * The OBS virtual camera path
@@ -180,6 +182,71 @@ The included smoke test runs the same checks:
 ```
 
 This test does not require a Kinect to be plugged in. It confirms that CMake can configure, the app builds, and the binaries run without crashing.
+
+## macOS build workflow checks
+
+The GitHub Actions workflow in `.github/workflows/macos-build.yml` runs on pushes to `main`, pull requests that target `main`, and manual `workflow_dispatch`. It has read-only repository permissions (`contents: read`). It does not create or change releases, and it does not upload release assets. It stores one temporary workflow artifact named `macKinect-build-<run_number>` for 7 days.
+
+The workflow runs on an Apple Silicon `macos-26` runner and does these checks:
+
+1. Installs build tools with Homebrew: `cmake`, `ninja`, `pkg-config`, `libusb` and `jpeg-turbo`.
+2. Clones `libfreenect` `v0.7.5` and builds it with `BUILD_EXAMPLES=OFF`, `BUILD_CPP=OFF` and `BUILD_C_SYNC=OFF`.
+3. Clones `libfreenect2` `v0.2.1` source. `package-app.sh` builds it with the app.
+4. Runs `./package-app.sh` to build and ad hoc sign `macKinect.app`, then creates the versioned ZIP, DMG and SHA256 checksum file.
+5. Checks that there is exactly one ZIP, one DMG and one checksum file for the version in `VERSION`. It also checks that the checksum file lists bare filenames and passes `shasum -a 256 -c`.
+6. Extracts the ZIP and checks the staged package: the app bundle exists, `Documentation/README.md` and the license files exist, `InstallSystemIntegration.command` is executable, the audio HAL plugin and camera extension exist, the app icon and `libfreenect`/`libfreenect2` dylibs exist, the old `DAL` directory is absent, and `audios.bin` is not included.
+7. Verifies the app bundle with `codesign --verify --deep`, checks that the `Info.plist` version and `--version` output match `VERSION`, and checks that the main binary contains the `arm64` architecture.
+8. Verifies the DMG checksum, mounts the DMG read-only, checks its app layout and docs, verifies its app signature, and compares the main binary hash with the app from the ZIP.
+9. Uploads the ZIP, DMG and checksum as the temporary `macKinect-build-<run_number>` artifact.
+
+The workflow has no Kinect hardware. It cannot verify device discovery, live streaming, still or video capture, 3D scans, tracking accuracy, audio capture, hardware controls, system microphone or camera publishing, or OBS/Syphon output. It also checks and packages the `arm64` build only. Use the checklist below on a Mac with a physical sensor to test those parts.
+
+## Hardware validation checklist
+
+Use this checklist after you build or install the app. Record the items that pass and the items that fail. Add your macOS version, Mac model, Kinect model, USB connection type, app commit or version and the output of `--list` and `--integration-status` to your report.
+
+Before you start:
+
+* [ ] Use a Kinect sensor with its external power supply connected. Use a stable USB connection; Kinect v2 needs USB 3.
+* [ ] Close other apps that may use the Kinect. Turn off **Publish to macOS Apps** or click **Release Hardware** before you test direct preview.
+* [ ] Run `macKinect --list` and `macKinect --integration-status` and save the output.
+
+### Kinect v1 checklist
+
+* [ ] `--list` finds the Kinect v1 sensor and shows its serial.
+* [ ] Connect to the sensor and start the RGB stream. The live preview updates without freezing.
+* [ ] Switch between RGB, infrared and depth previews. The frame changes and no stale frame stays on screen.
+* [ ] Capture a still image in JPEG, PNG and TIFF. Open each file and check the image.
+* [ ] Record a short video. Open the `.mov` file and check playback and audio/video content.
+* [ ] Capture a 3D scan bundle. Check that color, infrared, depth and point-cloud files exist and open.
+* [ ] Capture a second scan, merge the two scans, and check registration quality.
+* [ ] Turn on Apple Vision tracking for face, body and hand poses. Check that the overlay follows the subject. Test depth fusion and estimated trackers.
+* [ ] Enable OSC export and send poses to an OSC listener or VRChat. Check that packets arrive while tracking is on and stop when tracking is off.
+* [ ] Test the hardware controls that the backend exposes: mirror, auto exposure, auto white balance, near mode, manual exposure and IR brightness. Confirm the sensor changes as expected.
+* [ ] Confirm that motor tilt and LED controls are marked unavailable and do not crash the app. These controls are disabled because the motor path can crash on current macOS/libusb setups.
+* [ ] If you have a legal `audios.bin` in `firmware/audios.bin` or in the app resources, turn on the direct microphone, check the level meter, and confirm audio capture works. If you do not have the file, confirm that audio shows as unavailable without a crash.
+* [ ] Install the audio HAL from the System workspace or `./install-system-integration.sh`. Run `--integration-status` and check that the HAL is installed. Restart or log out/in if needed, then check if the Kinect microphone appears to other apps and records audio.
+* [ ] Test the camera extension path with a signed build and provisioning profile. Approve the extension in System Settings, enable publish, and check if other apps see the Kinect camera. Ad hoc builds are expected to stay inactive.
+* [ ] Test the OBS fallback: launch OBS Virtual Camera from the app, keep the preview streaming, choose OBS Virtual Camera in another app, and check that the full frame is visible and not cropped.
+* [ ] Toggle publish and release hardware several times. Reconnect the sensor and start a new stream to check recovery.
+
+### Kinect v2 checklist
+
+* [ ] Use a USB 3 port. Run `--list` and check that the Kinect v2 sensor and serial appear.
+* [ ] Connect to the sensor and start the RGB stream. The live preview updates without freezing.
+* [ ] Switch between RGB, infrared and depth previews. The frame changes and no stale frame stays on screen.
+* [ ] Capture a still image in JPEG, PNG and TIFF. Open each file and check the image.
+* [ ] Record a short video. Open the `.mov` file and check playback and content.
+* [ ] Capture a 3D scan bundle and check the output files. Capture a second scan, merge the scans, and check registration quality.
+* [ ] Turn on Apple Vision tracking for face, body and hand poses. Check the overlay, depth fusion, estimated trackers and OSC export with a real receiver.
+* [ ] Test the hardware controls that the backend exposes on Kinect v2, including mirror, exposure, white balance and IR brightness, where the hardware supports them.
+* [ ] Confirm that audio shows as unavailable and that toggling the microphone does not crash. Kinect v2 has no audio implementation in this backend.
+* [ ] Install the audio HAL if the build bundles it and check `--integration-status`. Confirm the documented v2 audio limitation.
+* [ ] Test the camera extension path with a signed build and provisioning profile. Approve the extension in System Settings, enable publish, and check if other apps see the Kinect camera. Ad hoc builds are expected to stay inactive.
+* [ ] Test the OBS fallback: launch OBS Virtual Camera from the app, keep the preview streaming, choose OBS Virtual Camera in another app, and check the full frame.
+* [ ] Toggle publish and release hardware several times. Reconnect the sensor after sleep/wake and start a new stream to check recovery.
+
+If an item fails, open a GitHub issue with the checklist item, what you expected, what happened, the diagnostics log from the app and the `--integration-status` output. Reports from different macOS versions, Macs and USB setups are very useful.
 
 ## How to use the app
 
