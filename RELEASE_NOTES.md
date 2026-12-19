@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### UI and 3D Scanner revamp
+
+- New native sidebar with six focused workspaces: Live, Capture, 3D Scanner, Tracking, Camera & Device and System. Shared adaptive surfaces, semantic status items, device toolbar and a global status bar make the app feel like one tool.
+- New dedicated 3D Scanner workspace with Capture, Clean up and Export steps. It includes a Metal 3D viewport with orbit, pan, zoom, fit, floor grid, crop box overlay, measurement strip, and Points/Mesh views with Color, Clay and Height styles.
+- Full scanning pipeline: depth-aligned color and undistorted scan buffers for Kinect v1 and v2, automatic ICP frame alignment, cleanup tools (downsample, remove outliers, remove floor, keep largest part, crop box), undo/redo, surface-nets meshing, mesh smoothing, and export to PLY binary/ASCII, OBJ, STL binary and XYZ in meters, millimeters or centimeters.
+- Live scan sessions save a manifest, aligned frame records and a point-cloud snapshot under `Pictures/KinectCaptures`.
+- Saved scan sessions can be reopened from the 3D Scanner. Choose **Open scan…** or pick a session under **Saved scans** to restore its cloud and cleanup history and continue cleaning, meshing and exporting without scanning again. Cleanup changes save back to the session folder.
+- The Capture workspace now has a real live viewfinder with RGB, infrared and depth selection, optional composition guides, status badges, still and video controls, a capture summary and a last-capture preview.
+- The 3D Scanner Capture step shows a live Color or Depth viewfinder before scanning and a live picture-in-picture sensor inset beside the 3D cloud while scanning. Added a Quick start checklist, clickable Color and Depth thumbnails and scan progress status.
+
 ### Removed legacy paths
 
 - Removed the old C++ preview and OpenGL control apps. The Swift app is the only supported app.
@@ -57,7 +67,7 @@ Release date: 2026-12-15
 - Kinect v1 audio requires a user-supplied `audios.bin`; Kinect v2 audio is not implemented.
 - Kinect v1 motor and LED controls are disabled because the libfreenect/libusb path can crash.
 - Tracking uses Apple Vision on RGB with optional depth fusion and estimated trackers; it is not a native Kinect skeleton and OSC export needs real-receiver testing.
-- Scan registration is experimental and needs tuning on real scans.
+- 3D scanning needs a clear depth view and overlapping views. Automatic frame alignment is best-effort and can reject or drift on fast motion, repeated textures or large viewpoint changes. Full object scans need views from around the object; sparse or one-sided clouds can produce rough meshes or holes. Point cloud and mesh export formats are implemented, but live scan quality and alignment still need validation on more physical sensors.
 - Release assets are ad hoc signed unless built with a signing identity and are not notarized; the optional `.pkg` is unsigned unless `MACOS_PKG_SIGN_IDENTITY` is set.
 - Help is wanted: please report hardware results, macOS version, `--integration-status` output and any bugs via GitHub issues or pull requests.
 

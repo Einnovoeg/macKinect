@@ -14,6 +14,42 @@
                       width:(NSInteger)width
                      height:(NSInteger)height
                   timestamp:(NSTimeInterval)timestamp {
+  return [self initWithRgb:rgb
+                     depth:depth
+                        ir:ir
+                     width:width
+                    height:height
+                  rgbWidth:rgb.length > 0 ? width : 0
+                 rgbHeight:rgb.length > 0 ? height : 0
+                depthWidth:depth.length > 0 ? width : 0
+               depthHeight:depth.length > 0 ? height : 0
+                    irWidth:ir.length > 0 ? width : 0
+                   irHeight:ir.length > 0 ? height : 0
+                scanRgbData:rgb
+              scanDepthData:depth
+                 scanIrData:ir
+                  scanWidth:width
+                 scanHeight:height
+                  timestamp:timestamp];
+}
+
+- (instancetype)initWithRgb:(NSData *)rgb
+                      depth:(NSData *)depth
+                         ir:(NSData *)ir
+                      width:(NSInteger)width
+                     height:(NSInteger)height
+                  rgbWidth:(NSInteger)rgbWidth
+                 rgbHeight:(NSInteger)rgbHeight
+                depthWidth:(NSInteger)depthWidth
+               depthHeight:(NSInteger)depthHeight
+                    irWidth:(NSInteger)irWidth
+                   irHeight:(NSInteger)irHeight
+                 scanRgbData:(NSData *)scanRgbData
+               scanDepthData:(NSData *)scanDepthData
+                  scanIrData:(NSData *)scanIrData
+                   scanWidth:(NSInteger)scanWidth
+                  scanHeight:(NSInteger)scanHeight
+                   timestamp:(NSTimeInterval)timestamp {
   self = [super init];
   if (self) {
     _rgbData = rgb;
@@ -21,6 +57,17 @@
     _irData = ir;
     _width = width;
     _height = height;
+    _rgbWidth = rgbWidth;
+    _rgbHeight = rgbHeight;
+    _depthWidth = depthWidth;
+    _depthHeight = depthHeight;
+    _irWidth = irWidth;
+    _irHeight = irHeight;
+    _scanRgbData = scanRgbData;
+    _scanDepthData = scanDepthData;
+    _scanIrData = scanIrData;
+    _scanWidth = scanWidth;
+    _scanHeight = scanHeight;
     _timestamp = timestamp;
   }
   return self;
@@ -260,11 +307,50 @@
                                                       length:_frame.depth.size() * sizeof(uint16_t)];
   NSData *ir = _frame.ir.empty() ? [NSData data] : [NSData dataWithBytes:_frame.ir.data() length:_frame.ir.size()];
 
+  const NSInteger scanWidth = _frame.scan_width > 0 ? _frame.scan_width : _frame.depth_width;
+  const NSInteger scanHeight = _frame.scan_height > 0 ? _frame.scan_height : _frame.depth_height;
+  NSData *scanDepth = [NSData data];
+  if (!_frame.scan_depth.empty()) {
+    scanDepth = [NSData dataWithBytes:_frame.scan_depth.data() length:_frame.scan_depth.size() * sizeof(uint16_t)];
+  } else if (!_frame.depth.empty()) {
+    scanDepth = depth;
+  }
+  NSData *scanRgb = [NSData data];
+  if (!_frame.scan_rgb.empty()) {
+    scanRgb = [NSData dataWithBytes:_frame.scan_rgb.data() length:_frame.scan_rgb.size()];
+  } else if (!_frame.rgb.empty() && _frame.rgb_width == scanWidth && _frame.rgb_height == scanHeight) {
+    scanRgb = rgb;
+  }
+  NSData *scanIr = [NSData data];
+  if (!_frame.scan_ir.empty()) {
+    scanIr = [NSData dataWithBytes:_frame.scan_ir.data() length:_frame.scan_ir.size()];
+  } else if (!_frame.ir.empty() && _frame.ir_width == scanWidth && _frame.ir_height == scanHeight) {
+    scanIr = ir;
+  }
+
+  const NSInteger rgbWidth = _frame.rgb_width > 0 ? _frame.rgb_width : (_frame.rgb.empty() ? 0 : _frame.width);
+  const NSInteger rgbHeight = _frame.rgb_height > 0 ? _frame.rgb_height : (_frame.rgb.empty() ? 0 : _frame.height);
+  const NSInteger depthWidth = _frame.depth_width > 0 ? _frame.depth_width : (_frame.depth.empty() ? 0 : _frame.width);
+  const NSInteger depthHeight = _frame.depth_height > 0 ? _frame.depth_height : (_frame.depth.empty() ? 0 : _frame.height);
+  const NSInteger irWidth = _frame.ir_width > 0 ? _frame.ir_width : (_frame.ir.empty() ? 0 : _frame.width);
+  const NSInteger irHeight = _frame.ir_height > 0 ? _frame.ir_height : (_frame.ir.empty() ? 0 : _frame.height);
+
   return [[KinectFrame alloc] initWithRgb:rgb
                                     depth:depth
                                        ir:ir
                                     width:_frame.width
                                    height:_frame.height
+                                rgbWidth:rgbWidth
+                               rgbHeight:rgbHeight
+                              depthWidth:depthWidth
+                             depthHeight:depthHeight
+                                  irWidth:irWidth
+                                 irHeight:irHeight
+                               scanRgbData:scanRgb
+                             scanDepthData:scanDepth
+                                scanIrData:scanIr
+                                 scanWidth:scanWidth
+                                scanHeight:scanHeight
                                 timestamp:(NSTimeInterval)_frame.timestamp / 1000.0];
 }
 

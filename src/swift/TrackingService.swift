@@ -514,7 +514,7 @@ struct TrackingOverlayView: View {
                 var path = Path()
                 path.move(to: convertNormalizedPoint(start.normalized, imageRect: imageRect))
                 path.addLine(to: convertNormalizedPoint(end.normalized, imageRect: imageRect))
-                context.stroke(path, with: .color(Color(red: 0.12, green: 0.79, blue: 0.93).opacity(0.95)), lineWidth: 3)
+                context.stroke(path, with: .color(AppTheme.accent.opacity(0.95)), lineWidth: 3)
             }
 
             for joint in body.joints.values {

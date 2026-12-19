@@ -186,9 +186,17 @@ final class KinectManager: ObservableObject {
     @Published var status = "Idle"
     /// Stable ID of the currently connected device (empty when disconnected)
     var connectedDeviceID: String { currentDevice?.id ?? "" }
+    var connectedDeviceGeneration: Int { currentDevice?.generation ?? 1 }
 
     @Published var streamType: KinectStreamType = .rgb {
         didSet {
+            guard streamType != oldValue else { return }
+            // Changing sensor format restarts the backend video stream. Finish
+            // any active movie first so it keeps a valid last frame instead of
+            // silently dropping every later frame.
+            if isRecordingVideo {
+                stopVideoRecording()
+            }
             bridge?.setStreamType(streamType.rawValue)
         }
     }

@@ -309,6 +309,12 @@ if(CMAKE_Swift_COMPILER)
         src/swift/TrackingService.swift
         src/swift/KinectScanner.swift
         src/swift/PointCloudMerger.swift
+        src/swift/ScanPipeline.swift
+        src/swift/ScannerWorkspaceModel.swift
+        src/swift/PointCloudMetalView.swift
+        src/swift/AppTheme.swift
+        src/swift/WorkspaceViews.swift
+        src/swift/ScannerWorkspaceView.swift
     )
     
     set(BRIDGE_SOURCES
@@ -470,6 +476,7 @@ if(CMAKE_Swift_COMPILER)
         "-framework CoreVideo"
         "-framework ImageIO"
         "-framework Metal"
+        "-framework MetalKit"
         "-framework SystemExtensions"
         "-framework UniformTypeIdentifiers"
         "-framework Network"

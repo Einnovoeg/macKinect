@@ -367,6 +367,24 @@ final class KinectScanner {
     }
 
     func buildPointCloud(snapshot: KinectFrameSnapshot, generation: Int) throws -> PointCloud {
+        try buildPointCloud(
+            snapshot: snapshot,
+            generation: generation,
+            minimumDepthMillimeters: 350,
+            maximumDepthMillimeters: 6000,
+            pixelStride: 1
+        )
+    }
+
+    /// Reproject a depth frame into meters. Uses the depth-aligned color
+    /// buffer when one is supplied and falls back to infrared or a depth ramp.
+    func buildPointCloud(
+        snapshot: KinectFrameSnapshot,
+        generation: Int,
+        minimumDepthMillimeters: Int,
+        maximumDepthMillimeters: Int,
+        pixelStride: Int = 1
+    ) throws -> PointCloud {
         let pixelCount = snapshot.width * snapshot.height
         let expectedDepth = pixelCount * 2
         guard snapshot.depth.count >= expectedDepth else {
@@ -375,16 +393,24 @@ final class KinectScanner {
         let intrinsics = intrinsicsProvider(snapshot.width, snapshot.height, generation)
         let hasRgb = snapshot.rgb.count >= pixelCount * 3
         let hasIr = snapshot.ir.count >= pixelCount
+        let lowerBound = max(150, min(minimumDepthMillimeters, maximumDepthMillimeters))
+        let upperBound = max(lowerBound + 50, min(maximumDepthMillimeters, 10000))
+        let stride = max(1, pixelStride)
         var points: [PointCloud.Point] = []
-        points.reserveCapacity(pixelCount)
+        points.reserveCapacity(pixelCount / (stride * stride))
 
         snapshot.depth.withUnsafeBytes { rawBuffer in
             let depth = rawBuffer.bindMemory(to: UInt16.self)
-            for y in 0..<snapshot.height {
-                for x in 0..<snapshot.width {
+            var y = 0
+            while y < snapshot.height {
+                var x = 0
+                while x < snapshot.width {
                     let index = y * snapshot.width + x
-                    let d = UInt16(littleEndian: depth[index])
-                    if d < 350 || d > 6000 { continue }
+                    let d = Int(UInt16(littleEndian: depth[index]))
+                    if d < lowerBound || d > upperBound {
+                        x += stride
+                        continue
+                    }
                     let z = Double(d) / 1000.0
                     let worldX = (Double(x) - intrinsics.cx) / intrinsics.fx * z
                     let worldY = (Double(y) - intrinsics.cy) / intrinsics.fy * z
@@ -409,7 +435,9 @@ final class KinectScanner {
                         b = v
                     }
                     points.append(PointCloud.Point(x: worldX, y: worldY, z: z, r: r, g: g, b: b))
+                    x += stride
                 }
+                y += stride
             }
         }
         return PointCloud(points: points)
@@ -499,7 +527,9 @@ final class KinectScanner {
         try body.write(to: url, atomically: true, encoding: .ascii)
     }
 
-    private func loadPointCloud(from url: URL) throws -> PointCloud {
+    /// Load a point cloud written by this scanner or its session saver. Used
+    /// by the scanner's reopen-session flow.
+    func loadPointCloud(from url: URL) throws -> PointCloud {
         let data = try Data(contentsOf: url)
         switch url.pathExtension.lowercased() {
         case "obj":
@@ -507,10 +537,16 @@ final class KinectScanner {
         case "xyz":
             return parseDelimitedPoints(data, stripObjPrefix: false, normalizedColor: false)
         default:
-            guard let text = String(data: data, encoding: .ascii) else { return PointCloud(points: []) }
-            if text.contains("format binary_little_endian") {
+            // Binary PLY files contain arbitrary bytes after the header, so
+            // only the header is ASCII. Check the format from the header bytes
+            // before deciding whether the whole file can be read as text.
+            let marker = Data("end_header\n".utf8)
+            if let range = data.range(of: marker),
+               let header = String(data: data[data.startIndex..<range.upperBound], encoding: .ascii),
+               header.contains("format binary_little_endian") {
                 return parseBinaryLittleEndianPLY(data)
             }
+            guard let text = String(data: data, encoding: .ascii) else { return PointCloud(points: []) }
             return try parseASCIIPLY(text)
         }
     }
@@ -585,10 +621,16 @@ final class KinectScanner {
                 }
                 return Float(bitPattern: bits)
             }
+            let x = Double(float32(at: 0))
+            let y = Double(float32(at: 4))
+            let z = Double(float32(at: 8))
+            // Ignore corrupted or non-finite records instead of passing them
+            // into meshing and rendering.
+            guard x.isFinite, y.isFinite, z.isFinite else { continue }
             points.append(PointCloud.Point(
-                x: Double(float32(at: 0)),
-                y: Double(float32(at: 4)),
-                z: Double(float32(at: 8)),
+                x: x,
+                y: y,
+                z: z,
                 r: bytes[base + 12],
                 g: bytes[base + 13],
                 b: bytes[base + 14]
@@ -713,11 +755,23 @@ struct KinectFrameSnapshot {
     }
 
     init?(frame: KinectFrame) {
-        self.width = frame.width
-        self.height = frame.height
-        self.rgb = Data(frame.rgbData)
-        self.depth = Data(frame.depthData)
-        self.ir = Data(frame.irData)
+        // Prefer the depth-aligned reconstruction buffers. The preview buffer
+        // can have a different size or be from a different stream.
+        let scanWidth = Int(frame.scanWidth)
+        let scanHeight = Int(frame.scanHeight)
+        if scanWidth > 0, scanHeight > 0, !frame.scanDepthData.isEmpty {
+            self.width = scanWidth
+            self.height = scanHeight
+            self.rgb = Data(frame.scanRgbData)
+            self.depth = Data(frame.scanDepthData)
+            self.ir = Data(frame.scanIrData)
+        } else {
+            self.width = Int(frame.width)
+            self.height = Int(frame.height)
+            self.rgb = Data(frame.rgbData)
+            self.depth = Data(frame.depthData)
+            self.ir = Data(frame.irData)
+        }
         guard width > 0, height > 0 else { return nil }
     }
 }

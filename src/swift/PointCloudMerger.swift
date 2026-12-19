@@ -31,6 +31,43 @@ enum PointCloudMerger {
     /// Default ICP configuration.
     static var icpConfig = ICPConfig()
 
+    /// Align one cloud to another and return the transform that moves the
+    /// original source into the target coordinate system. The centroid offset
+    /// is used as the starting guess before ICP refines rotation and translation.
+    static func register(
+        source: PointCloud,
+        target: PointCloud,
+        config: ICPConfig
+    ) -> ICPRegistrationResult? {
+        guard !source.isEmpty, !target.isEmpty else { return nil }
+        let srcCentroid = centroid(of: source)
+        let tgtCentroid = centroid(of: target)
+        let delta = simd_double3(tgtCentroid.x - srcCentroid.x, tgtCentroid.y - srcCentroid.y, tgtCentroid.z - srcCentroid.z)
+        let shifted = PointCloud(points: source.points.map { p in
+            PointCloud.Point(x: p.x + delta.x, y: p.y + delta.y, z: p.z + delta.z, r: p.r, g: p.g, b: p.b)
+        })
+        guard let icp = runICP(source: shifted, target: target, config: config) else { return nil }
+        let rotation = icp.transform.rotation
+        let translation = rotation * delta + icp.transform.translation
+        let transformed = transformCloud(source, rotation: rotation, translation: translation)
+        return ICPRegistrationResult(
+            transformed: transformed,
+            transform: (rotation: rotation, translation: translation),
+            meanError: icp.meanError,
+            iterations: icp.iterations,
+            converged: icp.converged
+        )
+    }
+
+    /// Apply a rigid transform to a cloud.
+    static func applyTransform(
+        _ cloud: PointCloud,
+        rotation: simd_double3x3,
+        translation: simd_double3
+    ) -> PointCloud {
+        transformCloud(cloud, rotation: rotation, translation: translation)
+    }
+
     /// Merge a sequence of point clouds by aligning each frame to the previous
     /// one using ICP registration. Falls back to centroid alignment if ICP
     /// fails, and to concatenation when fewer than two clouds are provided.
@@ -63,7 +100,7 @@ enum PointCloudMerger {
             if useICP {
                 // First align centroids as ICP needs reasonably close initial poses
                 let centroidAligned = alignToReference(cloud: next, reference: result)
-                if let icpResult = runICP(source: centroidAligned, target: result) {
+                if let icpResult = runICP(source: centroidAligned, target: result, config: icpConfig) {
                     aligned = icpResult.transformed
                 } else {
                     // ICP failed, fall back to centroid alignment
@@ -83,7 +120,7 @@ enum PointCloudMerger {
     // MARK: - ICP Registration
 
     /// Run ICP to align source cloud to target. Returns nil if ICP fails.
-    private static func runICP(source: PointCloud, target: PointCloud) -> ICPRegistrationResult? {
+    private static func runICP(source: PointCloud, target: PointCloud, config: ICPConfig) -> ICPRegistrationResult? {
         guard !source.points.isEmpty && !target.points.isEmpty else { return nil }
 
         // Build k-d tree for target for efficient nearest neighbor search
@@ -97,7 +134,7 @@ enum PointCloudMerger {
         var totalTranslation = simd_double3(0, 0, 0)
         var appliedTransform = false
 
-        for iteration in 0..<icpConfig.maxIterations {
+        for iteration in 0..<config.maxIterations {
             finalIterations = iteration + 1
 
             // Find correspondences
@@ -105,8 +142,8 @@ enum PointCloudMerger {
             var totalError = 0.0
 
             let sample: [PointCloud.Point]
-            if icpConfig.sampleSize > 0 && currentCloud.points.count > icpConfig.sampleSize {
-                sample = Array(currentCloud.points.shuffled().prefix(icpConfig.sampleSize))
+            if config.sampleSize > 0 && currentCloud.points.count > config.sampleSize {
+                sample = Array(currentCloud.points.shuffled().prefix(config.sampleSize))
             } else {
                 sample = currentCloud.points
             }
@@ -114,7 +151,7 @@ enum PointCloudMerger {
             for pt in sample {
                 let srcPt = simd_double3(pt.x, pt.y, pt.z)
                 if let (nearest, distance) = kdTree.nearest(to: srcPt) {
-                    if distance < icpConfig.distanceThreshold {
+                    if distance < config.distanceThreshold {
                         correspondences.append((source: srcPt, target: nearest))
                         totalError += distance * distance
                     }
@@ -126,7 +163,7 @@ enum PointCloudMerger {
             let meanError = totalError / Double(correspondences.count)
 
             // Check convergence
-            if prevError - meanError < icpConfig.tolerance {
+            if prevError - meanError < config.tolerance {
                 converged = true
                 break
             }

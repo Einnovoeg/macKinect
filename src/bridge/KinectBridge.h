@@ -9,6 +9,19 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readonly) NSData *irData;
 @property (nonatomic, readonly) NSInteger width;
 @property (nonatomic, readonly) NSInteger height;
+@property (nonatomic, readonly) NSInteger rgbWidth;
+@property (nonatomic, readonly) NSInteger rgbHeight;
+@property (nonatomic, readonly) NSInteger depthWidth;
+@property (nonatomic, readonly) NSInteger depthHeight;
+@property (nonatomic, readonly) NSInteger irWidth;
+@property (nonatomic, readonly) NSInteger irHeight;
+// Depth-aligned color and depth for reconstruction (Kinect v2 is registered in
+// the backend; Kinect v1 uses its native depth-aligned output).
+@property (nonatomic, copy, readonly) NSData *scanRgbData;
+@property (nonatomic, copy, readonly) NSData *scanDepthData;
+@property (nonatomic, copy, readonly) NSData *scanIrData;
+@property (nonatomic, readonly) NSInteger scanWidth;
+@property (nonatomic, readonly) NSInteger scanHeight;
 @property (nonatomic, readonly) NSTimeInterval timestamp;
 
 - (instancetype)initWithRgb:(NSData *)rgb
@@ -17,6 +30,24 @@ NS_ASSUME_NONNULL_BEGIN
                       width:(NSInteger)width
                      height:(NSInteger)height
                   timestamp:(NSTimeInterval)timestamp;
+
+- (instancetype)initWithRgb:(NSData *)rgb
+                      depth:(NSData *)depth
+                         ir:(NSData *)ir
+                      width:(NSInteger)width
+                     height:(NSInteger)height
+                  rgbWidth:(NSInteger)rgbWidth
+                 rgbHeight:(NSInteger)rgbHeight
+                depthWidth:(NSInteger)depthWidth
+               depthHeight:(NSInteger)depthHeight
+                    irWidth:(NSInteger)irWidth
+                   irHeight:(NSInteger)irHeight
+                 scanRgbData:(NSData *)scanRgbData
+               scanDepthData:(NSData *)scanDepthData
+                  scanIrData:(NSData *)scanIrData
+                   scanWidth:(NSInteger)scanWidth
+                  scanHeight:(NSInteger)scanHeight
+                   timestamp:(NSTimeInterval)timestamp;
 @end
 
 /// Objective-C bridge that exposes the C++ backend layer to Swift. The bridge

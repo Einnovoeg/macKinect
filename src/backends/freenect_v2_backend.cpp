@@ -14,6 +14,7 @@
 #include <libfreenect2/frame_listener_impl.h>
 #include <libfreenect2/libfreenect2.hpp>
 #include <libfreenect2/logger.h>
+#include <libfreenect2/registration.h>
 #endif
 
 namespace {
@@ -44,6 +45,8 @@ class FreenectV2Device final : public KinectDevice {
     }
     dev_->setColorFrameListener(&listener_);
     dev_->setIrAndDepthFrameListener(&listener_);
+    registration_ = std::make_unique<libfreenect2::Registration>(
+        dev_->getIrCameraParams(), dev_->getColorCameraParams());
     return true;
   }
 
@@ -143,48 +146,86 @@ class FreenectV2Device final : public KinectDevice {
       }
     }
 
+    // Keep every stream from this synchronized capture. Preview chooses one
+    // stream below, while the scanner reads the depth-aligned color and
+    // undistorted depth buffers.
     FrameData next_frame;
-    auto assign_rgb = [&]() -> bool {
-      if (rgb_data.empty() || rgb_w <= 0 || rgb_h <= 0) {
-        return false;
-      }
+    if (!rgb_data.empty() && rgb_w > 0 && rgb_h > 0) {
       next_frame.rgb = std::move(rgb_data);
-      next_frame.width = rgb_w;
-      next_frame.height = rgb_h;
-      next_frame.timestamp = rgb_ts;
-      return true;
-    };
-    auto assign_depth = [&]() -> bool {
-      if (depth_data.empty() || depth_w <= 0 || depth_h <= 0) {
-        return false;
-      }
+      next_frame.rgb_width = rgb_w;
+      next_frame.rgb_height = rgb_h;
+    }
+    if (!depth_data.empty() && depth_w > 0 && depth_h > 0) {
       next_frame.depth = std::move(depth_data);
-      next_frame.width = depth_w;
-      next_frame.height = depth_h;
-      next_frame.timestamp = depth_ts;
-      return true;
-    };
-    auto assign_ir = [&]() -> bool {
-      if (ir_data.empty() || ir_w <= 0 || ir_h <= 0) {
-        return false;
-      }
+      next_frame.depth_width = depth_w;
+      next_frame.depth_height = depth_h;
+    }
+    if (!ir_data.empty() && ir_w > 0 && ir_h > 0) {
       next_frame.ir = std::move(ir_data);
-      next_frame.width = ir_w;
-      next_frame.height = ir_h;
-      next_frame.timestamp = ir_ts;
-      return true;
-    };
+      next_frame.ir_width = ir_w;
+      next_frame.ir_height = ir_h;
+    }
+
+    if (registration_ && frames.count(libfreenect2::Frame::Depth) > 0) {
+      auto *color = frames.count(libfreenect2::Frame::Color) > 0 ? frames[libfreenect2::Frame::Color] : nullptr;
+      auto *depth = frames[libfreenect2::Frame::Depth];
+      if (color != nullptr) {
+        libfreenect2::Frame undistorted(512, 424, 4);
+        libfreenect2::Frame registered(512, 424, 4);
+        registration_->apply(color, depth, &undistorted, &registered, true);
+        const std::size_t depth_pixels = 512u * 424u;
+        next_frame.scan_width = 512;
+        next_frame.scan_height = 424;
+        next_frame.scan_depth.resize(depth_pixels);
+        const float *undistorted_data = reinterpret_cast<const float *>(undistorted.data);
+        for (std::size_t i = 0; i < depth_pixels; ++i) {
+          const float mm = undistorted_data[i];
+          next_frame.scan_depth[i] = static_cast<std::uint16_t>(std::max(0.0f, std::min(65535.0f, mm)));
+        }
+        next_frame.scan_rgb.resize(depth_pixels * 3);
+        const std::uint8_t *registered_data = registered.data;
+        for (std::size_t i = 0; i < depth_pixels; ++i) {
+          next_frame.scan_rgb[i * 3 + 0] = registered_data[i * 4 + 2];
+          next_frame.scan_rgb[i * 3 + 1] = registered_data[i * 4 + 1];
+          next_frame.scan_rgb[i * 3 + 2] = registered_data[i * 4 + 0];
+        }
+      }
+    }
 
     bool assigned = false;
-    if (selected_stream == StreamKind::kRgb) {
-      assigned = assign_rgb();
-    } else if (selected_stream == StreamKind::kIr) {
-      assigned = assign_ir();
-    } else if (selected_stream == StreamKind::kDepth) {
-      assigned = assign_depth();
+    if (selected_stream == StreamKind::kRgb && !next_frame.rgb.empty()) {
+      next_frame.width = next_frame.rgb_width;
+      next_frame.height = next_frame.rgb_height;
+      next_frame.timestamp = rgb_ts;
+      assigned = true;
+    } else if (selected_stream == StreamKind::kIr && !next_frame.ir.empty()) {
+      next_frame.width = next_frame.ir_width;
+      next_frame.height = next_frame.ir_height;
+      next_frame.timestamp = ir_ts;
+      assigned = true;
+    } else if (selected_stream == StreamKind::kDepth && !next_frame.depth.empty()) {
+      next_frame.width = next_frame.depth_width;
+      next_frame.height = next_frame.depth_height;
+      next_frame.timestamp = depth_ts;
+      assigned = true;
     }
     if (!assigned) {
-      assigned = assign_rgb() || assign_ir() || assign_depth();
+      if (!next_frame.rgb.empty()) {
+        next_frame.width = next_frame.rgb_width;
+        next_frame.height = next_frame.rgb_height;
+        next_frame.timestamp = rgb_ts;
+        assigned = true;
+      } else if (!next_frame.ir.empty()) {
+        next_frame.width = next_frame.ir_width;
+        next_frame.height = next_frame.ir_height;
+        next_frame.timestamp = ir_ts;
+        assigned = true;
+      } else if (!next_frame.depth.empty()) {
+        next_frame.width = next_frame.depth_width;
+        next_frame.height = next_frame.depth_height;
+        next_frame.timestamp = depth_ts;
+        assigned = true;
+      }
     }
 
     if (assigned) {
@@ -239,6 +280,7 @@ class FreenectV2Device final : public KinectDevice {
   bool has_new_frame_ = false;
   bool running_ = false;
   StreamKind selected_stream_ = StreamKind::kRgb;
+  std::unique_ptr<libfreenect2::Registration> registration_;
 };
 
 class FreenectV2Backend final : public KinectBackend {

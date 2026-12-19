@@ -454,8 +454,12 @@ class FreenectV1Device final : public KinectDevice {
       std::lock_guard<std::mutex> lock(frame_mutex_);
       if (requested == StreamKind::kIr) {
         frame_.rgb.clear();
+        frame_.rgb_width = 0;
+        frame_.rgb_height = 0;
       } else {
         frame_.ir.clear();
+        frame_.ir_width = 0;
+        frame_.ir_height = 0;
       }
       has_new_frame_ = false;
     }
@@ -480,6 +484,8 @@ class FreenectV1Device final : public KinectDevice {
     std::lock_guard<std::mutex> lock(self->frame_mutex_);
     self->frame_.width = kWidth;
     self->frame_.height = kHeight;
+    self->frame_.depth_width = kWidth;
+    self->frame_.depth_height = kHeight;
     self->frame_.timestamp = timestamp;
     self->frame_.depth.resize(kPixelCount);
     std::memcpy(self->frame_.depth.data(), depth, kPixelCount * sizeof(uint16_t));
@@ -498,9 +504,13 @@ class FreenectV1Device final : public KinectDevice {
     self->frame_.timestamp = timestamp;
 
     if (self->active_stream_.load(std::memory_order_acquire) == StreamKind::kIr) {
+      self->frame_.ir_width = kWidth;
+      self->frame_.ir_height = kHeight;
       self->frame_.ir.resize(kPixelCount);
       std::memcpy(self->frame_.ir.data(), video, kPixelCount);
     } else {
+      self->frame_.rgb_width = kWidth;
+      self->frame_.rgb_height = kHeight;
       self->frame_.rgb.resize(kPixelCount * 3);
       std::memcpy(self->frame_.rgb.data(), video, kPixelCount * 3);
     }

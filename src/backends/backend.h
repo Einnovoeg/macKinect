@@ -49,8 +49,21 @@ struct FrameData {
     std::vector<uint8_t> rgb;
     std::vector<uint16_t> depth;
     std::vector<uint8_t> ir;
+    // Depth-aligned color and undistorted depth for reconstruction. Backends
+    // fill these when the frames needed for a colored point cloud are present.
+    std::vector<uint8_t> scan_rgb;
+    std::vector<uint16_t> scan_depth;
+    std::vector<uint8_t> scan_ir;
     int width = 0;
     int height = 0;
+    int rgb_width = 0;
+    int rgb_height = 0;
+    int depth_width = 0;
+    int depth_height = 0;
+    int ir_width = 0;
+    int ir_height = 0;
+    int scan_width = 0;
+    int scan_height = 0;
     uint32_t timestamp = 0;
 };
 

@@ -29,7 +29,7 @@ This README starts from zero. If you clone this repository on a fresh Mac, follo
 * Finds Kinect v1 and Kinect v2 on USB and lets you pick which sensor to open
 * Shows live preview for RGB, infrared and depth with Vision overlay when tracking is enabled
 * Saves still images in JPEG, PNG or TIFF and records preview video to QuickTime movie files
-* Captures scan bundles with color, infrared, depth and point cloud files, and merges scans with iterative closest point registration
+* Includes a dedicated 3D Scanner workspace: capture aligned depth and color frames while you move around an object, clean the point cloud, build and smooth a surface mesh, and export PLY, OBJ, STL or XYZ files in meters, millimeters or centimeters
 * Runs Apple Vision face, body and hand tracking on the RGB stream, fuses depth for 3D positions, and streams results over OSC to VRChat or any OSC listener
 * Controls tilt, LED, mirror, exposure, white balance, near mode and IR brightness where the hardware supports it
 * Streams live preview frames to OBS through Syphon so OBS can publish them as a system webcam
@@ -220,8 +220,9 @@ Before you start:
 * [ ] Switch between RGB, infrared and depth previews. The frame changes and no stale frame stays on screen.
 * [ ] Capture a still image in JPEG, PNG and TIFF. Open each file and check the image.
 * [ ] Record a short video. Open the `.mov` file and check playback and audio/video content.
-* [ ] Capture a 3D scan bundle. Check that color, infrared, depth and point-cloud files exist and open.
-* [ ] Capture a second scan, merge the two scans, and check registration quality.
+* [ ] Open the 3D Scanner workspace, connect, start a scan, and move slowly around an object from overlapping views. Check that frames are accepted and aligned.
+* [ ] Use Clean up to remove outliers, remove the floor, keep the largest part, crop, and downsample. Check Undo and Redo.
+* [ ] In Export, build a mesh, smooth it, and export point cloud and mesh files in PLY, OBJ, STL and XYZ. Open each file and check dimensions and orientation.
 * [ ] Turn on Apple Vision tracking for face, body and hand poses. Check that the overlay follows the subject. Test depth fusion and estimated trackers.
 * [ ] Enable OSC export and send poses to an OSC listener or VRChat. Check that packets arrive while tracking is on and stop when tracking is off.
 * [ ] Test the hardware controls that the backend exposes: mirror, auto exposure, auto white balance, near mode, manual exposure and IR brightness. Confirm the sensor changes as expected.
@@ -239,7 +240,9 @@ Before you start:
 * [ ] Switch between RGB, infrared and depth previews. The frame changes and no stale frame stays on screen.
 * [ ] Capture a still image in JPEG, PNG and TIFF. Open each file and check the image.
 * [ ] Record a short video. Open the `.mov` file and check playback and content.
-* [ ] Capture a 3D scan bundle and check the output files. Capture a second scan, merge the scans, and check registration quality.
+* [ ] Open the 3D Scanner workspace, start a scan, and move slowly around an object from overlapping views. Check that registered color and depth frames are accepted and aligned.
+* [ ] Use Clean up to remove outliers, remove the floor, keep the largest part, crop, and downsample. Check Undo and Redo.
+* [ ] In Export, build a mesh, smooth it, and export point cloud and mesh files in PLY, OBJ, STL and XYZ. Open each file and check dimensions and orientation.
 * [ ] Turn on Apple Vision tracking for face, body and hand poses. Check the overlay, depth fusion, estimated trackers and OSC export with a real receiver.
 * [ ] Test the hardware controls that the backend exposes on Kinect v2, including mirror, exposure, white balance and IR brightness, where the hardware supports them.
 * [ ] Confirm that audio shows as unavailable and that toggling the microphone does not crash. Kinect v2 has no audio implementation in this backend.
@@ -252,30 +255,31 @@ If an item fails, open a GitHub issue with the checklist item, what you expected
 
 ## How to use the app
 
-The main window has a left control panel and a right preview panel.
+The main window has a native sidebar for workspaces, a detail area, a toolbar with the device picker and Connect button, and a shared status bar at the bottom.
 
-### Control panel
+### Workspaces
 
-The control panel has five workspaces, switched with the segmented control at the top:
+The sidebar switches between six workspaces:
 
-* **Control** for connecting to a sensor and starting a stream. Pick a device in Quick Connect or the Control Center card, click Connect, choose the preview stream type, and then Start Stream. This tab also holds two prominent cards that are always visible: OBS Virtual Camera with a Launch button and status badges, and Microphone with the direct Kinect microphone toggle and level meter.
-* **Capture** for still and video settings. Use the preview toolbar on the right to capture. This panel only changes output format and quality. Recent captures can be revealed in Finder.
-* **Tracking** for Apple Vision. Turn on Enable Tracking and choose Face, Body Pose or Hand Pose. When tracking is on, the app runs Vision on each RGB frame and, when depth is available, lifts 2D detections into 3D meter space. Results are drawn over the preview and can be sent over OSC.
-* **Hardware** for camera and motor controls such as Mirror, Auto Exposure, Auto White Balance, Near Mode, tilt angle, LED mode, manual exposure and IR brightness. The direct microphone control was moved to Control for quicker access, so this panel shows a note that points there.
-* **System** for system integration status and actions. It shows Camera Route and Microphone Route badges, publish toggles, and buttons to install integration, re-check status, apply shared settings or release hardware.
+* **Live** for connecting to a sensor, starting a stream, and previewing RGB, infrared or depth. The top bar has Start stream, Capture image and Record video. The inspector shows the selected Kinect device, connection state, stream, microphone and OBS Virtual Camera controls.
+* **Capture** for framing and capturing stills and video. The main area is a live viewfinder for the selected RGB, infrared or depth stream, with optional composition guides, status badges, Capture image, Record video and Start or Stop stream controls. The inspector sets still format and JPEG quality, video quality, and shows a preview of the last captured still.
+* **3D Scanner** for the complete scan workflow in three steps: Capture, Clean up and Export. Before the first frame, the viewport shows a live Color or Depth sensor viewfinder. During capture, a live picture-in-picture sensor inset sits beside the 3D point cloud. The Capture inspector has a Quick start checklist, clickable Color and Depth thumbnails, scan range, cloud detail, auto capture interval and automatic frame alignment. Clean up has undo/redo, outlier removal, floor removal, largest-part isolation, crop box and voxel downsampling. Export builds and smooths a surface mesh, then writes PLY, OBJ, STL or XYZ files. Finished scans are saved under `Pictures/KinectCaptures`. Choose **Open scan…** or pick a session in the Capture inspector's **Saved scans** list to reopen it later. Reopening restores the cloud, frame counts and cleanup history, moves to Clean up, and saves further cleanup changes back to the same session folder so you can continue without scanning again.
+* **Tracking** for Apple Vision face, body and hand tracking. When tracking is on, the app runs Vision on each RGB frame and, when depth is available, lifts 2D detections into 3D meter space. Results are drawn over the preview and can be sent over OSC.
+* **Camera & Device** for camera controls such as Mirror, Auto Exposure, Auto White Balance, Near Mode, exposure and IR brightness where the hardware supports them.
+* **System** for system integration status and actions, including publishing to macOS apps, installing integration, refreshing status, applying shared settings and releasing hardware.
 
-At the top of the left panel a header card shows connection status, a Quick Connect picker, and a two by two grid with Device, Stream, Mic and System summaries. The footer at the very bottom of the window shows the app version and a short description.
+The sidebar footer shows connection state and scanner state. The bottom status bar shows the active workspace status and the current scan session folder.
 
-### Preview panel
+### Workspaces and views
 
-The preview panel shows:
+Each workspace uses the same layout: a top action bar, the main view or viewport, and a right inspector. The Live and Capture workspaces use a stream selector and preview buttons. The 3D Scanner workspace uses a dark Metal 3D viewport:
 
-* A stream selector and Capture Image and Record Video buttons at the top
-* The live video with small status badges overlaid in the corner, such as Connected, Streaming RGB or REC
-* A bottom row with Mic, Scanner, Camera and HAL tiles that summarize system state
-* When tracking is enabled and Show Overlay is on, face boxes and body joints are drawn on top of the RGB image
+* Drag to orbit, right-drag to pan, scroll or pinch to zoom, and press F to fit the scan.
+* The top-right tools switch between Points and Mesh, change the color style (Color, Clay or Height), show or hide the floor grid, and fit the view.
+* The bottom measurement strip shows frames, skipped frames, points, triangles, object size in millimeters and alignment error.
+* When crop editing is active, the crop box is drawn in the viewport and the inspector shows X, Y and Z bounds.
 
-Use the stream selector to switch between RGB, infrared and depth. Tracking works best with RGB. Infrared preview is converted to RGB for display so Vision can still run on it.
+Use the stream selector in Live to switch between RGB, infrared and depth. Tracking works best with RGB. Infrared preview is converted to RGB for display so Vision can still run on it.
 
 ## System camera and microphone integration
 
@@ -366,6 +370,7 @@ Ad hoc signed builds run locally, but system extension activation and notarizati
 
 * **No Kinect detected** Make sure the sensor has external power, the USB cable is firmly seated, and try a different port. Kinect v2 must be on USB 3. Run `build-control-center/macKinect.app/Contents/MacOS/macKinect --list` to see if the backend finds anything at all.
 * **Stream will not start** If Publish to macOS Apps is on, turn it off. That toggle hands the sensor to the system plugins and macKinect will not open it at the same time. Also try Refresh Devices and reconnect.
+* **Scanner rejects frames or shows very few points** Check the Depth thumbnail in the scanner inspector. Keep the object inside the Near and Far scan range, usually 0.4 to 2.2 m. Frame alignment needs at least half of the object to overlap the previous view. If the Depth thumbnail stays black and all depth pixels are zero, check that the depth lens and IR projector are not blocked and reconnect the sensor.
 * **Microphone stays off** Kinect v1 needs `audios.bin` in the right place. Kinect v2 has no microphone in this backend. Make sure the sensor is connected and streaming before toggling the microphone.
 * **Camera extension shows Bundled but not Active** This is expected on ad hoc builds. It needs a paid Apple Developer program membership, a Camera Extension entitlement, and user approval in System Settings. Until then, use OBS Virtual Camera.
 * **Build fails with missing libfreenect** CMake is not finding your checkouts. Pass `-DLIBFREENECT_ROOT` and `-DKINECT_LIBFREENECT2_ROOT` with absolute paths to the source directories, not the `build` subfolders, and delete the old build folder before reconfiguring.
@@ -382,7 +387,7 @@ macKinect works well for local preview, capture and OBS virtual camera streaming
 * **Kinect v1 audio needs a firmware file.** The direct microphone path and the system HAL need a user-supplied `audios.bin`. Kinect v2 has no audio implementation in this backend, so the microphone is unavailable on v2.
 * **Kinect v1 motor and LED controls are disabled.** The motor subdevice can crash on current macOS/libusb setups, so the backend no longer claims `FREENECT_DEVICE_MOTOR`. Tilt and LED controls will not move the sensor until that libfreenect path is made reliable.
 * **Tracking is not a native Kinect skeleton.** Face, body and hand poses come from Apple Vision on RGB. Depth fusion lifts 2D joints to 3D, and estimated trackers fill gaps when Vision misses body parts; accuracy is limited by the RGB view, lighting and calibration. OSC tracker export targets VRChat-style receivers but needs more testing with real avatars and OSC listeners.
-* **Scan registration is experimental.** Multi-scan ICP merging is best-effort and can fail or drift on fast motion, repeated textures or large viewpoint changes. Point cloud formats and session loading are supported, but overlap tuning still needs real scans.
+* **3D scanning needs a clear depth view and overlapping views.** Automatic frame alignment is best-effort and can reject or drift on fast motion, repeated textures or large viewpoint changes. Full object scans need views from around the object; sparse or one-sided clouds can produce rough meshes or holes. Point cloud and mesh export formats are implemented, but live scan quality and alignment still need validation on more physical sensors.
 * **Release signing is ad hoc unless a signing identity is provided.** Release ZIP/DMG assets are not notarized unless built with an Apple Developer identity. On another Mac, right-click Open or clear the quarantine flag if Gatekeeper blocks the app. No `.pkg` installer is built; unsigned `.pkg` installers are not supported.
 * **Hardware coverage is small.** Kinect v1 and v2 behavior differs across macOS releases, USB controllers and firmware revisions. Several features are built from SDK expectations and need broader device testing.
 
