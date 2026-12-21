@@ -1,6 +1,6 @@
 # Release Notes
 
-## macKinect 2.5
+## macKinect 2.5.0
 
 Release date: 2026-12-21
 
@@ -49,7 +49,7 @@ Release date: 2026-12-21
 
 ---
 
-## macKinect 2.0
+## macKinect 2.0.0
 
 Release date: 2026-12-15
 
@@ -101,7 +101,7 @@ Release date: 2026-12-15
 
 ---
 
-## macKinect 1.1
+## macKinect 1.1.0
 
 Release date: 2026-09-03
 
@@ -138,7 +138,7 @@ Release date: 2026-09-03
 
 ---
 
-## macKinect 1.0
+## macKinect 1.0.0
 
 Release date: 2026-04-12
 
