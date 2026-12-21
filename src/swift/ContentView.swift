@@ -10,7 +10,7 @@ struct ContentView: View {
     @State private var rgbImage: CGImage?
     @State private var irImage: CGImage?
     @State private var depthImage: CGImage?
-    @State private var section: AppSection = .live
+    @State private var section: AppSection
 
     private let frameTimer = Timer.publish(every: 0.033, on: .main, in: .common)
     @State private var frameTimerConnection: Cancellable?
@@ -48,6 +48,12 @@ struct ContentView: View {
         }
     }
 
+    init() {
+        let saved = UserDefaults.standard.string(forKey: AppPersistenceKeys.workspace)
+            .flatMap { AppSection(rawValue: $0) } ?? .live
+        _section = State(initialValue: saved)
+    }
+
     var body: some View {
         NavigationView {
             sidebar
@@ -59,10 +65,14 @@ struct ContentView: View {
         .onAppear {
             manager.performInitialLoadIfNeeded()
             updateFrameTimerConnection()
+            scanner.restoreActiveSessionIfNeeded()
         }
         .onDisappear {
             frameTimerConnection?.cancel()
             frameTimerConnection = nil
+        }
+        .onChange(of: section) { newSection in
+            UserDefaults.standard.set(newSection.rawValue, forKey: AppPersistenceKeys.workspace)
         }
         .onChange(of: manager.streaming) { streaming in
             updateFrameTimerConnection()

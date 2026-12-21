@@ -1,6 +1,17 @@
 import Foundation
 import Combine
 import simd
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+/// UserDefaults keys shared by the scanner model and ContentView so launch
+/// can restore the previous workspace, scanner step and active session.
+enum AppPersistenceKeys {
+    static let workspace = "macKinect.workspace"
+    static let scannerStep = "macKinect.scannerStep"
+    static let activeScanSessionPath = "macKinect.activeScanSessionPath"
+}
 
 enum ScannerStep: String, CaseIterable, Identifiable {
     case capture
@@ -71,6 +82,7 @@ struct ScanFrameRecord: Codable {
     var accepted: Bool
     var pointCount: Int
     var meanAlignmentError: Double?
+    var thumbnailFile: String?
     let timestamp: String
 }
 
@@ -82,9 +94,19 @@ struct ScanProjectManifest: Codable {
     let rejectedFrames: Int
     let pointCount: Int
     let triangleCount: Int
+    let meshFile: String?
     let boundsMillimeters: [Float]?
     let cleanupSteps: [String]
     let frames: [ScanFrameRecord]
+}
+
+/// Preview image for one accepted scan view. The URL points to a small JPEG
+/// stored beside the session manifest so saved scans can show their views.
+struct ScanViewThumbnail: Identifiable, Equatable {
+    let id: String
+    let viewNumber: Int
+    let url: URL
+    let pointCount: Int
 }
 
 /// Lightweight summary of a scan session folder shown in the scanner's
@@ -97,12 +119,18 @@ struct SavedScanSession: Identifiable {
     let acceptedFrames: Int
     let rejectedFrames: Int
     let pointCount: Int
+    let viewThumbnails: [ScanViewThumbnail]
 }
 
 final class ScannerWorkspaceModel: ObservableObject {
     @Published var cloud = PointCloud(points: [])
     @Published var mesh: ScanMesh?
-    @Published var step: ScannerStep = .capture
+    @Published var step: ScannerStep = .capture {
+        didSet {
+            guard step != oldValue else { return }
+            persistStep(step)
+        }
+    }
     @Published var displayContent: ScanRenderContent = .pointCloud
     @Published var colorStyle: ScanColorStyle = .color
     @Published var showGrid = true
@@ -119,6 +147,7 @@ final class ScannerWorkspaceModel: ObservableObject {
     @Published var lastAlignmentError = 0.0
     @Published var sessionPath = ""
     @Published var savedSessions: [SavedScanSession] = []
+    @Published var viewThumbnails: [ScanViewThumbnail] = []
     @Published var isLoadingSession = false
     @Published var exportedFiles: [URL] = []
     @Published var canUndo = false
@@ -154,6 +183,7 @@ final class ScannerWorkspaceModel: ObservableObject {
     private var nextAutoCapture = Date.distantPast
     private var generation = 1
     private var currentSessionURL: URL?
+    private var didAttemptLaunchRestore = false
 
     init() {
         resetExportFormatForContent()
@@ -241,6 +271,9 @@ final class ScannerWorkspaceModel: ObservableObject {
         let targetVoxel = max(1.0, targetVoxelMM) / 1000.0
         let shouldAlign = autoAlign && !isFirst
         let frameIndex = frameCount + rejectedFrameCount
+        // Capture the folder on the main thread so the pipeline can save the
+        // accepted view's thumbnail without racing session changes.
+        let sessionFolder = currentSessionURL
 
         pipelineQueue.async { [weak self] in
             var record = ScanFrameRecord(
@@ -248,6 +281,7 @@ final class ScannerWorkspaceModel: ObservableObject {
                 accepted: false,
                 pointCount: 0,
                 meanAlignmentError: nil,
+                thumbnailFile: nil,
                 timestamp: Self.isoTimestamp()
             )
             do {
@@ -303,6 +337,17 @@ final class ScannerWorkspaceModel: ObservableObject {
                 record.accepted = true
                 record.meanAlignmentError = alignmentError
 
+                // Save one compact preview for each accepted view. The file
+                // lives in the session folder so the manifest can point to it
+                // after the app quits and the session is reopened.
+                if let sessionFolder {
+                    let relativePath = "views/view-\(String(format: "%03d", frameIndex + 1)).jpg"
+                    let thumbnailURL = sessionFolder.appendingPathComponent(relativePath)
+                    if Self.writeViewThumbnail(snapshot: snapshot, to: thumbnailURL) {
+                        record.thumbnailFile = relativePath
+                    }
+                }
+
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.cloud = reduced
@@ -311,6 +356,17 @@ final class ScannerWorkspaceModel: ObservableObject {
                     self.frameCount += 1
                     self.lastAlignmentError = alignmentError ?? 0
                     self.frameRecords.append(record)
+                    if let relativePath = record.thumbnailFile, let sessionFolder {
+                        let acceptedCount = self.frameRecords.reduce(0) { $0 + ($1.accepted ? 1 : 0) }
+                        self.viewThumbnails.append(
+                            ScanViewThumbnail(
+                                id: "\(sessionFolder.lastPathComponent)-\(record.index)",
+                                viewNumber: acceptedCount,
+                                url: sessionFolder.appendingPathComponent(relativePath),
+                                pointCount: record.pointCount
+                            )
+                        )
+                    }
                     self.cloudRevision += 1
                     self.meshRevision += 1
                     self.cropBox = reduced.bounds.map { ScanCropBox(min: $0.min, max: $0.max) }
@@ -341,6 +397,7 @@ final class ScannerWorkspaceModel: ObservableObject {
     }
 
     func resetScan() {
+        guard !isLoadingSession, !operationBusy, !isProcessingFrame else { return }
         isScanning = false
         pendingManualCapture = false
         isProcessingFrame = false
@@ -352,6 +409,7 @@ final class ScannerWorkspaceModel: ObservableObject {
         rejectedFrameCount = 0
         lastAlignmentError = 0
         frameRecords = []
+        viewThumbnails = []
         cleanupSteps = []
         undoStack = []
         redoStack = []
@@ -362,6 +420,7 @@ final class ScannerWorkspaceModel: ObservableObject {
         isCropEditing = false
         currentSessionURL = nil
         sessionPath = ""
+        clearActiveSessionPersistence()
         step = .capture
         displayContent = .pointCloud
         exportContent = .pointCloud
@@ -412,7 +471,8 @@ final class ScannerWorkspaceModel: ObservableObject {
                     modified: modified,
                     acceptedFrames: manifest.acceptedFrames,
                     rejectedFrames: manifest.rejectedFrames,
-                    pointCount: manifest.pointCount
+                    pointCount: manifest.pointCount,
+                    viewThumbnails: Self.viewThumbnails(from: manifest.frames, sessionFolder: folder)
                 ))
             }
             sessions.sort { $0.modified > $1.modified }
@@ -422,11 +482,42 @@ final class ScannerWorkspaceModel: ObservableObject {
         }
     }
 
+    /// Reopen the last saved scan once on launch and restore the scanner step
+    /// that was active when the app quit. Missing or unreadable sessions fall
+    /// back to an empty Capture step instead of leaving a broken workspace.
+    func restoreActiveSessionIfNeeded() {
+        guard !didAttemptLaunchRestore else { return }
+        didAttemptLaunchRestore = true
+        let defaults = UserDefaults.standard
+        guard let savedPath = defaults.string(forKey: AppPersistenceKeys.activeScanSessionPath),
+              !savedPath.isEmpty else {
+            resetScannerStepToCapture()
+            return
+        }
+        let folder = URL(fileURLWithPath: savedPath).standardizedFileURL
+        let fileManager = FileManager.default
+        let manifestURL = folder.appendingPathComponent("session.json")
+        let cloudURL = folder.appendingPathComponent("scan-point-cloud.ply")
+        guard fileManager.fileExists(atPath: manifestURL.path),
+              fileManager.fileExists(atPath: cloudURL.path) else {
+            clearActiveSessionPersistence()
+            resetScannerStepToCapture()
+            return
+        }
+        let restoredStep = defaults.string(forKey: AppPersistenceKeys.scannerStep)
+            .flatMap { ScannerStep(rawValue: $0) } ?? .capture
+        openSession(at: folder, restoredStep: restoredStep, clearActiveOnFailure: true)
+    }
+
     /// Load a saved session back into the scanner. The restored cloud keeps
     /// its session folder so later cleanup steps save back into the same
-    /// session, and the workflow moves to Clean up so the user can continue
-    /// without scanning again.
-    func openSession(at sessionURL: URL) {
+    /// session. Manual opens move to Clean up; launch restore can pass the
+    /// saved step so Capture or Export is restored as well.
+    func openSession(
+        at sessionURL: URL,
+        restoredStep: ScannerStep? = nil,
+        clearActiveOnFailure: Bool = false
+    ) {
         guard !operationBusy, !isProcessingFrame, !isScanning, !isLoadingSession else { return }
         let folder = sessionURL.standardizedFileURL
         let manifestURL = folder.appendingPathComponent("session.json")
@@ -434,10 +525,15 @@ final class ScannerWorkspaceModel: ObservableObject {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: manifestURL.path),
               fileManager.fileExists(atPath: cloudURL.path) else {
+            if clearActiveOnFailure {
+                clearActiveSessionPersistence()
+                resetScannerStepToCapture()
+            }
             status = "Could not open saved scan: choose a session folder that contains session.json and scan-point-cloud.ply."
             return
         }
 
+        let targetStep = restoredStep ?? .cleanup
         isLoadingSession = true
         status = "Opening saved scan \(folder.lastPathComponent)..."
         pipelineQueue.async { [weak self] in
@@ -452,20 +548,30 @@ final class ScannerWorkspaceModel: ObservableObject {
                         userInfo: [NSLocalizedDescriptionKey: "This saved session contains no points."]
                     )
                 }
+                // Restore a saved mesh when present. A missing or damaged mesh
+                // file is non-fatal: the cloud still opens without a mesh.
+                var meshToRestore: ScanMesh? = nil
+                if let meshFile = manifest.meshFile,
+                   let meshURL = Self.resolvedSessionFileURL(meshFile, in: folder),
+                   let loadedMesh = try? ScanMesh.loadSessionFile(from: meshURL),
+                   !loadedMesh.isEmpty {
+                    meshToRestore = loadedMesh
+                }
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isLoadingSession = false
                     self.pendingManualCapture = false
                     self.cloud = loaded
-                    self.mesh = nil
-                    self.step = .cleanup
-                    self.displayContent = .pointCloud
+                    self.mesh = meshToRestore
+                    self.step = targetStep
+                    self.displayContent = meshToRestore == nil ? .pointCloud : .mesh
                     self.colorStyle = .color
                     self.frameCount = manifest.acceptedFrames
                     self.rejectedFrameCount = manifest.rejectedFrames
                     self.generation = manifest.generation
                     self.frameRecords = manifest.frames
                     self.cleanupSteps = manifest.cleanupSteps
+                    self.viewThumbnails = Self.viewThumbnails(from: manifest.frames, sessionFolder: folder)
                     self.lastAlignmentError = 0
                     self.undoStack = []
                     self.redoStack = []
@@ -474,19 +580,26 @@ final class ScannerWorkspaceModel: ObservableObject {
                     self.exportedFiles = []
                     self.isCropEditing = false
                     self.cropBox = loaded.bounds.map { ScanCropBox(min: $0.min, max: $0.max) }
-                    self.exportContent = .pointCloud
+                    self.exportContent = meshToRestore == nil ? .pointCloud : .mesh
                     self.resetExportFormatForContent()
                     self.currentSessionURL = folder
                     self.sessionPath = folder.path
+                    self.persistActiveSession(path: folder.path)
+                    self.persistStep(targetStep)
                     self.cloudRevision += 1
                     self.meshRevision += 1
-                    self.status = "Opened \(folder.lastPathComponent) · \(loaded.count.formatted()) points. Continue cleaning, then build a mesh or export."
+                    let meshStatus = meshToRestore.map { " · mesh \($0.triangleCount.formatted()) triangles" } ?? ""
+                    self.status = "Opened \(folder.lastPathComponent) · \(loaded.count.formatted()) points\(meshStatus). Continue cleaning, then build a mesh or export."
                     self.refreshSavedSessions()
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isLoadingSession = false
+                    if clearActiveOnFailure {
+                        self.clearActiveSessionPersistence()
+                        self.resetScannerStepToCapture()
+                    }
                     self.status = "Could not open saved scan: \(error.localizedDescription)"
                 }
             }
@@ -633,6 +746,9 @@ final class ScannerWorkspaceModel: ObservableObject {
                     self.resetExportFormatForContent()
                     self.meshRevision += 1
                     self.status = "Mesh built: \(built.vertices.count) vertices, \(built.triangleCount) triangles."
+                    // Persist the built mesh and updated manifest so reopening
+                    // the session restores it without another build.
+                    self.saveSessionSnapshot()
                 } else {
                     self.status = "Mesh could not be built from this cloud. Clean up outliers or capture more views."
                 }
@@ -655,17 +771,20 @@ final class ScannerWorkspaceModel: ObservableObject {
                 self.mesh = smoothed
                 self.meshRevision += 1
                 self.status = "Mesh smoothed (\(iterations) \(iterations == 1 ? "pass" : "passes"))."
+                self.saveSessionSnapshot()
             }
         }
     }
 
     func clearMesh() {
+        guard !operationBusy, !isProcessingFrame else { return }
         mesh = nil
         displayContent = .pointCloud
         exportContent = .pointCloud
         resetExportFormatForContent()
         meshRevision += 1
         status = "Mesh cleared. The point cloud is unchanged."
+        saveSessionSnapshot()
     }
 
     // MARK: - Export
@@ -755,7 +874,9 @@ final class ScannerWorkspaceModel: ObservableObject {
         guard let sessionURL = currentSessionURL else { return }
         let cloudSnapshot = cloud
         guard !cloudSnapshot.isEmpty else { return }
-        let meshTriangles = mesh?.triangleCount ?? 0
+        let savedMesh: ScanMesh? = (mesh?.isEmpty == false) ? mesh : nil
+        let meshTriangles = savedMesh?.triangleCount ?? 0
+        let meshFile = savedMesh == nil ? nil : ScanMesh.sessionFileName
         let boundsValues: [Float]? = cloudSnapshot.bounds.map { b in
             [b.size.x, b.size.y, b.size.z]
         }
@@ -767,12 +888,21 @@ final class ScannerWorkspaceModel: ObservableObject {
             rejectedFrames: rejectedFrameCount,
             pointCount: cloudSnapshot.count,
             triangleCount: meshTriangles,
+            meshFile: meshFile,
             boundsMillimeters: boundsValues,
             cleanupSteps: cleanupSteps,
             frames: frameRecords
         )
         pipelineQueue.async { [weak self] in
             do {
+                let sessionMeshURL = sessionURL.appendingPathComponent(ScanMesh.sessionFileName)
+                if let savedMesh {
+                    try savedMesh.writeSessionFile(to: sessionMeshURL)
+                } else {
+                    // Removing a stale mesh file keeps the session consistent
+                    // after a cleanup change or Clear mesh.
+                    try? FileManager.default.removeItem(at: sessionMeshURL)
+                }
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(manifest)
@@ -789,17 +919,133 @@ final class ScannerWorkspaceModel: ObservableObject {
                 )
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if self.status.hasPrefix("Scan stopped.") {
-                        self.status = "Scan saved to \(sessionURL.lastPathComponent). Clean up, then build or export."
+                    // Ignore a late save from a session the user already reset
+                    // or replaced. Refresh the list because the folder exists.
+                    if self.currentSessionURL?.standardizedFileURL == sessionURL.standardizedFileURL {
+                        // Mark this session as active only after its manifest
+                        // and cloud exist on disk, so the next launch can reopen it.
+                        self.persistActiveSession(path: sessionURL.path)
+                        if self.status.hasPrefix("Scan stopped.") {
+                            self.status = "Scan saved to \(sessionURL.lastPathComponent). Clean up, then build or export."
+                        }
                     }
                     self.refreshSavedSessions()
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    guard self.currentSessionURL?.standardizedFileURL == sessionURL.standardizedFileURL else { return }
                     self.status = "Scan is in memory, but the session file could not be saved: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    // MARK: - Launch persistence
+
+    /// Reset the scanner to Capture after a missing or unreadable active
+    /// session. Persist even when the in-memory step already is Capture so the
+    /// saved step cannot stay stale from the previous run.
+    private func resetScannerStepToCapture() {
+        if step != .capture {
+            step = .capture
+        } else {
+            persistStep(.capture)
+        }
+    }
+
+    private func persistActiveSession(path: String) {
+        UserDefaults.standard.set(path, forKey: AppPersistenceKeys.activeScanSessionPath)
+    }
+
+    private func clearActiveSessionPersistence() {
+        UserDefaults.standard.removeObject(forKey: AppPersistenceKeys.activeScanSessionPath)
+    }
+
+    private func persistStep(_ step: ScannerStep) {
+        UserDefaults.standard.set(step.rawValue, forKey: AppPersistenceKeys.scannerStep)
+    }
+
+    // MARK: - View thumbnails
+
+    /// Build the ordered list of accepted-view previews for a session. Older
+    /// manifests have no `thumbnailFile` entries and simply return an empty
+    /// list, so previously saved scans stay readable.
+    private static func viewThumbnails(from frames: [ScanFrameRecord], sessionFolder: URL) -> [ScanViewThumbnail] {
+        var thumbnails: [ScanViewThumbnail] = []
+        var acceptedNumber = 0
+        for frame in frames where frame.accepted {
+            acceptedNumber += 1
+            guard let relativePath = frame.thumbnailFile,
+                  let url = resolvedSessionFileURL(relativePath, in: sessionFolder) else { continue }
+            thumbnails.append(ScanViewThumbnail(
+                id: "\(sessionFolder.lastPathComponent)-\(frame.index)",
+                viewNumber: acceptedNumber,
+                url: url,
+                pointCount: frame.pointCount
+            ))
+        }
+        return thumbnails
+    }
+
+    /// Resolve a stored relative session file path (thumbnail or mesh) and
+    /// reject paths that escape the session folder.
+    private static func resolvedSessionFileURL(_ relativePath: String, in folder: URL) -> URL? {
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/") else { return nil }
+        let root = folder.standardizedFileURL.path
+        let url = folder.appendingPathComponent(relativePath).standardizedFileURL
+        guard url.path.hasPrefix(root + "/"),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// Write a compact JPEG preview for one accepted scan view. Color frames
+    /// are preferred, with infrared and depth previews as fallbacks when a
+    /// sensor produces no color buffer.
+    private static func writeViewThumbnail(snapshot: KinectFrameSnapshot, to url: URL) -> Bool {
+        let source: CGImage?
+        if let rgb = snapshot.rgb.rgbCGImage(width: snapshot.width, height: snapshot.height) {
+            source = rgb
+        } else if let ir = snapshot.ir.grayCGImage(width: snapshot.width, height: snapshot.height) {
+            source = ir
+        } else {
+            source = snapshot.depth.depthCGImage(width: snapshot.width, height: snapshot.height)
+        }
+        guard let source else { return false }
+
+        let maxWidth = 192.0
+        let scale = min(1.0, maxWidth / Double(max(source.width, 1)))
+        let targetWidth = max(1, Int((Double(source.width) * scale).rounded()))
+        let targetHeight = max(1, Int((Double(source.height) * scale).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return false }
+        context.interpolationQuality = .medium
+        context.draw(source, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        guard let thumbnail = context.makeImage() else { return false }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            guard let destination = CGImageDestinationCreateWithURL(
+                url as CFURL,
+                UTType.jpeg.identifier as CFString,
+                1,
+                nil
+            ) else { return false }
+            let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.82]
+            CGImageDestinationAddImage(destination, thumbnail, options as CFDictionary)
+            return CGImageDestinationFinalize(destination)
+        } catch {
+            return false
         }
     }
 

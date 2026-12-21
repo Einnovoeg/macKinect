@@ -1,6 +1,8 @@
 # Release Notes
 
-## Unreleased
+## macKinect 0.5
+
+Release date: 2026-12-21
 
 ### UI and 3D Scanner revamp
 
@@ -11,6 +13,17 @@
 - Saved scan sessions can be reopened from the 3D Scanner. Choose **Open scan…** or pick a session under **Saved scans** to restore its cloud and cleanup history and continue cleaning, meshing and exporting without scanning again. Cleanup changes save back to the session folder.
 - The Capture workspace now has a real live viewfinder with RGB, infrared and depth selection, optional composition guides, status badges, still and video controls, a capture summary and a last-capture preview.
 - The 3D Scanner Capture step shows a live Color or Depth viewfinder before scanning and a live picture-in-picture sensor inset beside the 3D cloud while scanning. Added a Quick start checklist, clickable Color and Depth thumbnails and scan progress status.
+- Reopened sessions keep their accepted-view JPEG previews, and the **Saved scans** list shows preview strips for each session. Older sessions without preview files still open.
+- Built and smoothed meshes now save to the session as `scan-mesh.bin`. Reopening restores the mesh, Mesh view, mesh export content and triangle count without a rebuild. Cleanup changes and Clear mesh remove the stale mesh file.
+- Launch now restores the last workspace, scanner step and active session. A missing or damaged session clears the stale path and falls back to an empty Capture step.
+
+### Bug fixes and hardening
+
+- Late session saves no longer reactivate an old session after New scan or opening another session.
+- New scan, reset and Clear mesh are blocked while a session load or background operation is running.
+- Mesh session files validate counts, finite vertex data, triangle lists and index ranges. Missing, corrupt or outside-folder mesh paths fall back to the point cloud.
+- Saved-session file paths must stay inside the session folder. Older manifests without preview or mesh fields remain compatible.
+- Packaging removes build-only files and excluded Kinect v1 `audios.bin` firmware before signing, so the staged app keeps a valid code signature.
 
 ### Removed legacy paths
 
@@ -18,6 +31,21 @@
 - Removed the legacy `KinectCameraDAL.plugin` from the build, package and install script. The app and docs mark it unsupported; use the camera extension or OBS Virtual Camera.
 - Removed `package-installer.sh` and the unsigned `.pkg` installer path. Use the ZIP/DMG app package.
 - Added `--doctor` for privacy-safe macOS, app, signing, backend, plugin and device state in bug reports.
+
+### Verification summary
+
+- CMake build and CLI smoke checks pass (`--help`, `--version`, `--list`, `--integration-status`, `--doctor`).
+- Scanner session flows were checked with saved-session fixtures: mesh build and save, quit and relaunch restore, thumbnail restore, broken mesh fallback, outside-folder path rejection and missing-session fallback.
+- Packaged ZIP, DMG and SHA256 checksum assets are attached to this release; verify them in the downloads folder with `shasum -a 256 -c`.
+
+### Known limitations and help wanted
+
+- Native camera publishing needs a paid Apple Developer identity, provisioning profile and user approval. Ad hoc builds may stay inactive; use OBS Virtual Camera until the camera extension reports active.
+- Kinect v1 audio needs a user-supplied `audios.bin`; Kinect v2 has no audio path. Kinect v1 motor and LED controls stay disabled because the libfreenect/libusb path can crash.
+- Live Kinect hardware validation is still incomplete, especially depth return on Kinect v1, camera extension approval, microphone capture, OSC receivers and scan quality on physical sensors.
+- Tracking uses Apple Vision on RGB with optional depth fusion; it is not a native Kinect skeleton. 3D frame alignment is best-effort and can drift or reject frames on fast motion or poor overlap.
+- Release assets are ad hoc signed unless built with a signing identity and are not notarized.
+- Help is wanted. Please test with real sensors, report bugs and macOS versions, attach `--doctor` and `--integration-status` output, and open issues or pull requests for fixes and improvements.
 
 ---
 

@@ -36,7 +36,7 @@ if [[ -z "${CMAKE_BIN}" ]]; then
   exit 1
 fi
 
-APP_VERSION="1.0.0"
+APP_VERSION="0.5.0"
 if [[ -f "${SCRIPT_DIR}/VERSION" ]]; then
   APP_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
 fi
@@ -89,13 +89,20 @@ env \
   CLANG_MODULE_CACHE_PATH="${MODULE_CACHE_DIR}" \
   "${CMAKE_BIN}" --build "${BUILD_DIR}" --target macKinect -j4
 
+# Remove build-only files and excluded firmware before signing so the
+# signature covers the exact files that ship in the staged package.
+/bin/rm -f "${APP_BUNDLE}/Contents/MacOS/macKinect.d"
+if [[ "${INCLUDE_KINECT_V1_FIRMWARE}" != "1" ]]; then
+  /bin/rm -f "${APP_BUNDLE}/Contents/Resources/libfreenect/audios.bin"
+fi
+/usr/bin/xattr -cr "${APP_BUNDLE}" 2>/dev/null || true
+
 if [[ "${SIGN_IDENTITY}" == "-" ]]; then
   /usr/bin/codesign --force --deep --sign - --timestamp=none "${APP_BUNDLE}"
 else
   /usr/bin/codesign --force --deep --sign "${SIGN_IDENTITY}" --options runtime --timestamp "${APP_BUNDLE}"
 fi
 /usr/bin/codesign --verify --verbose=2 --deep "${APP_BUNDLE}"
-rm -f "${APP_BUNDLE}/Contents/MacOS/macKinect.d"
 
 rm -f "${ZIP_PATH}" "${DMG_PATH}" "${CHECKSUM_PATH}"
 rm -rf "${STAGING_DIR}"
@@ -104,12 +111,6 @@ mkdir -p "${STAGING_DOCS_DIR}" "${STAGING_LICENSES_DIR}"
 # Stage the distributable app separately so release-only cleanup can happen
 # without mutating the locally built bundle that developers use for testing.
 /usr/bin/ditto "${APP_BUNDLE}" "${STAGING_APP_BUNDLE}"
-/bin/rm -f "${STAGING_APP_BUNDLE}/Contents/MacOS/macKinect.d"
-/usr/bin/xattr -cr "${STAGING_APP_BUNDLE}" 2>/dev/null || true
-
-if [[ "${INCLUDE_KINECT_V1_FIRMWARE}" != "1" ]]; then
-  /bin/rm -f "${STAGING_APP_BUNDLE}/Contents/Resources/libfreenect/audios.bin"
-fi
 
 /bin/cp "${SCRIPT_DIR}/install-system-integration.sh" "${STAGING_DIR}/InstallSystemIntegration.command"
 /bin/chmod +x "${STAGING_DIR}/InstallSystemIntegration.command"

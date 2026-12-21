@@ -29,7 +29,8 @@ This README starts from zero. If you clone this repository on a fresh Mac, follo
 * Finds Kinect v1 and Kinect v2 on USB and lets you pick which sensor to open
 * Shows live preview for RGB, infrared and depth with Vision overlay when tracking is enabled
 * Saves still images in JPEG, PNG or TIFF and records preview video to QuickTime movie files
-* Includes a dedicated 3D Scanner workspace: capture aligned depth and color frames while you move around an object, clean the point cloud, build and smooth a surface mesh, and export PLY, OBJ, STL or XYZ files in meters, millimeters or centimeters
+* Includes a dedicated 3D Scanner workspace: capture aligned depth and color frames while you move around an object, clean the point cloud, build and smooth a surface mesh, save view previews and meshes with the session, restore them when you reopen the scan, and export PLY, OBJ, STL or XYZ files in meters, millimeters or centimeters
+* Restores the last workspace, scanner step and saved scan session on launch when the session files still exist
 * Runs Apple Vision face, body and hand tracking on the RGB stream, fuses depth for 3D positions, and streams results over OSC to VRChat or any OSC listener
 * Controls tilt, LED, mirror, exposure, white balance, near mode and IR brightness where the hardware supports it
 * Streams live preview frames to OBS through Syphon so OBS can publish them as a system webcam
@@ -223,6 +224,7 @@ Before you start:
 * [ ] Open the 3D Scanner workspace, connect, start a scan, and move slowly around an object from overlapping views. Check that frames are accepted and aligned.
 * [ ] Use Clean up to remove outliers, remove the floor, keep the largest part, crop, and downsample. Check Undo and Redo.
 * [ ] In Export, build a mesh, smooth it, and export point cloud and mesh files in PLY, OBJ, STL and XYZ. Open each file and check dimensions and orientation.
+* [ ] Quit and relaunch the app. Check that the saved workspace, scanner step, scan cloud, view previews, mesh and triangle count return without rebuilding.
 * [ ] Turn on Apple Vision tracking for face, body and hand poses. Check that the overlay follows the subject. Test depth fusion and estimated trackers.
 * [ ] Enable OSC export and send poses to an OSC listener or VRChat. Check that packets arrive while tracking is on and stop when tracking is off.
 * [ ] Test the hardware controls that the backend exposes: mirror, auto exposure, auto white balance, near mode, manual exposure and IR brightness. Confirm the sensor changes as expected.
@@ -263,12 +265,14 @@ The sidebar switches between six workspaces:
 
 * **Live** for connecting to a sensor, starting a stream, and previewing RGB, infrared or depth. The top bar has Start stream, Capture image and Record video. The inspector shows the selected Kinect device, connection state, stream, microphone and OBS Virtual Camera controls.
 * **Capture** for framing and capturing stills and video. The main area is a live viewfinder for the selected RGB, infrared or depth stream, with optional composition guides, status badges, Capture image, Record video and Start or Stop stream controls. The inspector sets still format and JPEG quality, video quality, and shows a preview of the last captured still.
-* **3D Scanner** for the complete scan workflow in three steps: Capture, Clean up and Export. Before the first frame, the viewport shows a live Color or Depth sensor viewfinder. During capture, a live picture-in-picture sensor inset sits beside the 3D point cloud. The Capture inspector has a Quick start checklist, clickable Color and Depth thumbnails, scan range, cloud detail, auto capture interval and automatic frame alignment. Clean up has undo/redo, outlier removal, floor removal, largest-part isolation, crop box and voxel downsampling. Export builds and smooths a surface mesh, then writes PLY, OBJ, STL or XYZ files. Finished scans are saved under `Pictures/KinectCaptures`. Choose **Open scan…** or pick a session in the Capture inspector's **Saved scans** list to reopen it later. Reopening restores the cloud, frame counts and cleanup history, moves to Clean up, and saves further cleanup changes back to the same session folder so you can continue without scanning again.
+* **3D Scanner** for the complete scan workflow in three steps: Capture, Clean up and Export. Before the first frame, the viewport shows a live Color or Depth sensor viewfinder. During capture, a live picture-in-picture sensor inset sits beside the 3D point cloud. The Capture inspector has a Quick start checklist, clickable Color and Depth thumbnails, scan range, cloud detail, auto capture interval and automatic frame alignment. Clean up has undo/redo, outlier removal, floor removal, largest-part isolation, crop box and voxel downsampling. Export builds and smooths a surface mesh, then writes PLY, OBJ, STL or XYZ files. Finished scans are saved under `Pictures/KinectCaptures`. Each accepted view saves a JPEG preview in `views/`, and the saved mesh is stored in `scan-mesh.bin` beside `session.json` and `scan-point-cloud.ply`. The **Saved scans** list shows accepted-view previews. Choose **Open scan…** or **Open** on a saved scan to reopen it later. Reopening restores the cloud, mesh, Mesh view, triangle count, frame counts, view previews and cleanup history. Manual opens start on Clean up; launch restore returns to the saved scanner step. Further cleanup and mesh changes save back to the same session folder so you can continue without scanning again.
 * **Tracking** for Apple Vision face, body and hand tracking. When tracking is on, the app runs Vision on each RGB frame and, when depth is available, lifts 2D detections into 3D meter space. Results are drawn over the preview and can be sent over OSC.
 * **Camera & Device** for camera controls such as Mirror, Auto Exposure, Auto White Balance, Near Mode, exposure and IR brightness where the hardware supports them.
 * **System** for system integration status and actions, including publishing to macOS apps, installing integration, refreshing status, applying shared settings and releasing hardware.
 
 The sidebar footer shows connection state and scanner state. The bottom status bar shows the active workspace status and the current scan session folder.
+
+On launch, macKinect restores the last selected workspace, the saved scanner step and the last active scan session when `session.json` and `scan-point-cloud.ply` still exist. If the active folder is missing or cannot load, the scanner opens an empty Capture step and clears the stale session path.
 
 ### Workspaces and views
 
@@ -312,7 +316,7 @@ If you turn on Publish to macOS Apps, the app releases its direct connection so 
 On macOS 13 and newer, the most reliable way to use Kinect video as a webcam is through OBS. macKinect publishes preview frames to OBS over Syphon, and OBS exposes its virtual camera to the system.
 
 1. Install OBS from https://obsproject.com and make sure it is in `/Applications/OBS.app`.
-2. In macKinect, open the Control tab and click Launch OBS Virtual Camera. This creates an OBS scene collection named macKinect with a single Syphon source called Kinect Camera, centered at 1920 by 1080 with scale inner so the whole frame is visible, and then launches OBS with `--startvirtualcam`.
+2. In macKinect, open the Live workspace and click Launch OBS Virtual Camera in the inspector. This creates an OBS scene collection named macKinect with a single Syphon source called Kinect Camera, centered at 1920 by 1080 with scale inner so the whole frame is visible, and then launches OBS with `--startvirtualcam`.
 3. Keep the Kinect preview streaming in macKinect so OBS keeps receiving frames.
 4. In any other app that asks for a camera, choose OBS Virtual Camera.
 

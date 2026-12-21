@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Pin the upstream releases that match the 2.0.0 packaging build.
+          # Pin the upstream releases used by the packaging build.
           git clone --depth 1 --branch v0.7.5 \
             https://github.com/OpenKinect/libfreenect.git libfreenect
           cmake -S libfreenect -B libfreenect/build -G Ninja \

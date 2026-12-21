@@ -121,6 +121,7 @@ struct ScannerWorkspaceView: View {
                     showResetConfirmation = true
                 }
                 .buttonStyle(.bordered)
+                .disabled(model.isLoadingSession || model.operationBusy || model.isProcessingFrame)
                 .help("Clear the current cloud, mesh and cleanup history.")
             }
 
@@ -664,6 +665,12 @@ struct ScannerWorkspaceView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if !model.viewThumbnails.isEmpty {
+                    InspectorDivider()
+                    InspectorSection(title: "Captured views") {
+                        capturedViewsGrid
+                    }
+                }
                 InspectorDivider()
             }
 
@@ -832,33 +839,67 @@ struct ScannerWorkspaceView: View {
         }
     }
 
+    /// Grid of captured view thumbnails shown while scanning and after a
+    /// saved session is reopened, with each view's accepted ordinal visible.
+    private var capturedViewsGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 86), spacing: 8, alignment: .leading)],
+            alignment: .leading,
+            spacing: 10
+        ) {
+            ForEach(model.viewThumbnails) { view in
+                ScanViewThumbnailTile(thumbnail: view, height: 62)
+            }
+        }
+    }
+
     /// One saved-session row with its folder name, capture summary and an Open
-    /// button. Opening replaces the current workspace cloud after confirmation.
+    /// button. Accepted view thumbnails sit below the row so the Saved scans
+    /// list shows what each session contains before it is opened.
     private func savedSessionRow(_ session: SavedScanSession) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Image(systemName: "folder")
-                .foregroundStyle(AppTheme.secondaryText)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(session.name)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(AppTheme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(savedSessionDetail(session))
-                    .font(.caption2)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: session.viewThumbnails.isEmpty ? "folder" : "photo.on.rectangle")
                     .foregroundStyle(AppTheme.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.name)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(AppTheme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(savedSessionDetail(session))
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .help("Saved \(session.modified.formatted(date: .abbreviated, time: .shortened)) · \(session.pointCount.formatted()) points")
+                Spacer(minLength: 4)
+                Button("Open") {
+                    requestOpenSavedSession(session)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.isScanning || model.isLoadingSession || model.operationBusy || model.isProcessingFrame)
+                .help("Open \(session.name) in the 3D Scanner to continue cleaning, meshing, or exporting.")
             }
-            .help("Saved \(session.modified.formatted(date: .abbreviated, time: .shortened)) · \(session.pointCount.formatted()) points")
-            Spacer(minLength: 4)
-            Button("Open") {
-                requestOpenSavedSession(session)
+            if !session.viewThumbnails.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(session.viewThumbnails) { view in
+                            ScanViewThumbnailTile(
+                                thumbnail: view,
+                                width: 54,
+                                height: 40,
+                                showsCaption: false
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 1)
+                }
+                .frame(height: 42)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(model.isScanning || model.isLoadingSession || model.operationBusy || model.isProcessingFrame)
-            .help("Open \(session.name) in the 3D Scanner to continue cleaning, meshing, or exporting.")
         }
     }
 
@@ -893,6 +934,13 @@ struct ScannerWorkspaceView: View {
             }
 
             InspectorDivider()
+
+            if !model.viewThumbnails.isEmpty {
+                InspectorSection(title: "Views") {
+                    capturedViewsGrid
+                }
+                InspectorDivider()
+            }
 
             InspectorSection(title: "Remove noise") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1506,5 +1554,74 @@ struct ScannerWorkspaceView: View {
         .buttonStyle(.plain)
         .help("Show the \(title.lowercased()) feed in the live viewfinder and inset.")
         .accessibilityLabel("\(title) sensor preview")
+    }
+}
+
+/// Small in-memory cache so scrolling the Saved scans list or redrawing the
+/// view grid does not decode the same thumbnail JPEG on every SwiftUI update.
+private final class ScanThumbnailImageCache {
+    static let shared = ScanThumbnailImageCache()
+    private let cache = NSCache<NSURL, NSImage>()
+
+    func image(for url: URL) -> NSImage? {
+        let key = url as NSURL
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+/// One saved-view thumbnail with an optional caption. Used at small size in
+/// the Saved scans list and at larger size in the reopened session's Views grid.
+private struct ScanViewThumbnailTile: View {
+    let thumbnail: ScanViewThumbnail
+    var width: CGFloat? = nil
+    let height: CGFloat
+    var showsCaption: Bool = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .bottomLeading) {
+                if let image = ScanThumbnailImageCache.shared.image(for: thumbnail.url) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    ZStack {
+                        Color.black.opacity(0.55)
+                        Image(systemName: "photo")
+                            .foregroundStyle(AppTheme.viewportMuted)
+                    }
+                }
+                Text("\(thumbnail.viewNumber)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 3))
+                    .padding(4)
+            }
+            .frame(width: width, height: height)
+            .frame(maxWidth: width == nil ? CGFloat.infinity : nil)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(AppTheme.separator.opacity(0.8), lineWidth: 1)
+            )
+            if showsCaption {
+                Text("View \(thumbnail.viewNumber)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(AppTheme.text)
+                    .lineLimit(1)
+                Text("\(thumbnail.pointCount.formatted()) pts")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .help("Captured view \(thumbnail.viewNumber) · \(thumbnail.pointCount.formatted()) points")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Captured view \(thumbnail.viewNumber), \(thumbnail.pointCount.formatted()) points")
     }
 }

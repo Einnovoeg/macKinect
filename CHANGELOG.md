@@ -2,7 +2,7 @@
 
 All notable changes to `macKinect` are documented in this file.
 
-## Unreleased
+## 0.5.0 - 2026-12-21
 
 - Removed the old C++ apps (`KinectMacOsApp` and `kinect-control-center`) and their OpenGL/GLUT build targets.
 - Removed the legacy CoreMediaIO DAL plugin from the CMake build, app bundle, system integration install script and Swift UI. The UI and docs now mark the DAL path as unsupported.
@@ -17,6 +17,11 @@ All notable changes to `macKinect` are documented in this file.
 - **Scanner live view:** The scanner Capture step now shows a live Color or Depth viewfinder before the first frame, and a live picture-in-picture sensor inset beside the 3D cloud during capture. Added a Quick start checklist, interactive Color and Depth sensor thumbnails, scan progress status and a guide-aligned viewfinder overlay.
 - **Live-view hardening:** Shared the stream toolbar, status badges and preview-image selection between Live and Capture. The stream picker is locked while recording, and changing streams stops recording cleanly instead of dropping frames. Incomplete frames are bounds-checked, all-zero depth frames show a waiting state instead of black, the scanner pauses and saves capture when leaving the Capture step or losing the stream, and its live view shows a waiting state when one sensor feed has no frame yet.
 - **Reopen saved scans:** The 3D Scanner can reopen saved scan sessions from **Open scan…**, the empty viewport or the **Saved scans** list in the Capture inspector. Reopening restores the point cloud, frame counts and cleanup history and switches to Clean up so you can continue meshing and exporting without scanning again. Cleanup and undo/redo changes save back to the session automatically. Fixed binary PLY loading, which previously tried to decode the whole binary file as ASCII and returned an empty cloud.
+- **Launch restore:** The app saves the selected workspace, scanner step and active scan session path. On launch it restores the last valid workspace and session at the saved step. If the session folder is missing or cannot load, the active path is cleared and the scanner falls back to an empty Capture step.
+- **Saved scan previews:** Each accepted scan frame writes a compact JPEG preview to the session's `views/` folder. The Saved scans list shows each session's accepted views, and reopened sessions show a Views grid in Capture and Clean up. Older manifests without preview files still open normally.
+- **Mesh persistence:** Built and smoothed meshes save beside the session manifest as `scan-mesh.bin`, referenced by `meshFile` and `triangleCount`. Reopening restores the exact mesh, Mesh view, mesh export content and triangle count without rebuilding. Cleanup changes and Clear mesh remove the stale mesh file. A missing, damaged or outside-folder mesh file falls back to the point cloud.
+- **Session save hardening:** Late saves from a reset or replaced session no longer mark the old session as active. New scan, reset and Clear mesh are blocked while a session load or background operation is running. The mesh file format validates counts, finite vertex values and index ranges, and old manifests stay readable.
+- **Packaging fix:** `package-app.sh` removes build-only files and excluded Kinect v1 `audios.bin` firmware before signing, so the staged app keeps a valid code signature.
 
 ## 2.0.0 - 2026-12-15
 

@@ -295,6 +295,134 @@ struct ScanMesh {
     }
 }
 
+/// Binary session storage for built meshes. This file is private to the app
+/// so reopening a scan restores the exact mesh without rebuilding it; the
+/// user-facing PLY, OBJ and STL exporters stay separate.
+extension ScanMesh {
+    static let sessionFileName = "scan-mesh.bin"
+    private static let sessionMagic: [UInt8] = Array("MKMSH01\n".utf8)
+    private static let sessionVertexSize = 27
+
+    /// Write the mesh for session persistence. Layout (little endian): magic
+    /// (8 bytes), vertexCount (UInt32), indexCount (UInt32), then per vertex
+    /// position x/y/z (Float32), normal x/y/z (Float32), r/g/b (UInt8), then
+    /// indexCount UInt32 triangle indices.
+    func writeSessionFile(to url: URL) throws {
+        guard let vertexCount = UInt32(exactly: vertices.count),
+              let indexCount = UInt32(exactly: indices.count),
+              indexCount % 3 == 0 else {
+            throw Self.sessionFileError("The mesh cannot be saved: invalid vertex or triangle count.")
+        }
+        let headerSize = Self.sessionMagic.count + 8
+        var data = Data(capacity: headerSize + vertices.count * Self.sessionVertexSize + indices.count * 4)
+        data.append(contentsOf: Self.sessionMagic)
+        Self.appendUInt32(vertexCount, to: &data)
+        Self.appendUInt32(indexCount, to: &data)
+        for vertex in vertices {
+            let p = vertex.position
+            let n = vertex.normal
+            guard p.x.isFinite, p.y.isFinite, p.z.isFinite,
+                  n.x.isFinite, n.y.isFinite, n.z.isFinite else {
+                throw Self.sessionFileError("The mesh cannot be saved: invalid vertex data.")
+            }
+            Self.appendFloat32(p.x, to: &data)
+            Self.appendFloat32(p.y, to: &data)
+            Self.appendFloat32(p.z, to: &data)
+            Self.appendFloat32(n.x, to: &data)
+            Self.appendFloat32(n.y, to: &data)
+            Self.appendFloat32(n.z, to: &data)
+            data.append(vertex.r)
+            data.append(vertex.g)
+            data.append(vertex.b)
+        }
+        for index in indices {
+            guard index < vertexCount else {
+                throw Self.sessionFileError("The mesh cannot be saved: a triangle references a missing vertex.")
+            }
+            Self.appendUInt32(index, to: &data)
+        }
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Read a mesh written by `writeSessionFile(to:)`. Invalid headers,
+    /// truncated data, non-finite coordinates and out-of-range indices throw
+    /// so callers can fall back to the saved point cloud.
+    static func loadSessionFile(from url: URL) throws -> ScanMesh {
+        let bytes = [UInt8](try Data(contentsOf: url))
+        let magicLength = sessionMagic.count
+        let headerLength = magicLength + 8
+        guard bytes.count >= headerLength,
+              Array(bytes[0..<magicLength]) == sessionMagic else {
+            throw sessionFileError("The saved mesh file has an invalid header.")
+        }
+        var cursor = magicLength
+        func readUInt32() throws -> UInt32 {
+            guard cursor + 4 <= bytes.count else {
+                throw sessionFileError("The saved mesh file is incomplete.")
+            }
+            let value = UInt32(bytes[cursor])
+                | (UInt32(bytes[cursor + 1]) << 8)
+                | (UInt32(bytes[cursor + 2]) << 16)
+                | (UInt32(bytes[cursor + 3]) << 24)
+            cursor += 4
+            return value
+        }
+        let vertexCount = Int(try readUInt32())
+        let indexCount = Int(try readUInt32())
+        guard indexCount % 3 == 0 else {
+            throw sessionFileError("The saved mesh file has an invalid triangle list.")
+        }
+        let bodySize = vertexCount * sessionVertexSize + indexCount * 4
+        guard bytes.count >= headerLength + bodySize else {
+            throw sessionFileError("The saved mesh file is incomplete.")
+        }
+        func readFloat() throws -> Float {
+            Float(bitPattern: try readUInt32())
+        }
+        var vertices: [Vertex] = []
+        vertices.reserveCapacity(vertexCount)
+        for _ in 0..<vertexCount {
+            let px = try readFloat(), py = try readFloat(), pz = try readFloat()
+            let nx = try readFloat(), ny = try readFloat(), nz = try readFloat()
+            guard px.isFinite, py.isFinite, pz.isFinite,
+                  nx.isFinite, ny.isFinite, nz.isFinite else {
+                throw sessionFileError("The saved mesh file contains invalid vertex data.")
+            }
+            let r = bytes[cursor], g = bytes[cursor + 1], b = bytes[cursor + 2]
+            cursor += 3
+            vertices.append(Vertex(
+                position: SIMD3<Float>(px, py, pz),
+                normal: SIMD3<Float>(nx, ny, nz),
+                r: r, g: g, b: b
+            ))
+        }
+        var indices: [UInt32] = []
+        indices.reserveCapacity(indexCount)
+        let vertexLimit = UInt32(vertices.count)
+        for _ in 0..<indexCount {
+            let index = try readUInt32()
+            guard index < vertexLimit else {
+                throw sessionFileError("The saved mesh file references a missing vertex.")
+            }
+            indices.append(index)
+        }
+        return ScanMesh(vertices: vertices, indices: indices)
+    }
+
+    private static func appendUInt32(_ value: UInt32, to data: inout Data) {
+        var little = value.littleEndian
+        withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendFloat32(_ value: Float, to data: inout Data) {
+        appendUInt32(value.bitPattern, to: &data)
+    }
+
+    private static func sessionFileError(_ message: String) -> NSError {
+        NSError(domain: "macKinectMesh", code: 9001, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
 private struct SurfaceNetCornerColor {
     var r = 0.0
     var g = 0.0

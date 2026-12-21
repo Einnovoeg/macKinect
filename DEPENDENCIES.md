@@ -51,7 +51,7 @@ cmake -S . -B build-control-center -G Ninja -DCMAKE_BUILD_TYPE=Release \
 OBS is optional, but recommended if you want the most reliable current webcam path through OBS Virtual Camera.
 
 - Download: https://obsproject.com/
-- After install, `macKinect` → System → Launch OBS Virtual Camera
+- After install, open the Live workspace in `macKinect` and click Launch OBS Virtual Camera in the inspector
 - Requires Syphon.framework bundled inside OBS.app (loaded lazily via `OBSSyphonPublisher.mm`)
 
 ### Kinect v1 `audios.bin`

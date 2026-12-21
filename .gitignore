@@ -67,6 +67,7 @@ AGENTS.md
 session*.md
 session-*.md
 .kiro/
+.freebuff/
 
 # App icon sources (keep generated .icns)
 resources/AppIcon-master.png.bak
