@@ -1,6 +1,6 @@
 # Release Notes
 
-## macKinect 0.5
+## macKinect 2.5
 
 Release date: 2026-12-21
 
