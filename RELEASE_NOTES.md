@@ -1,20 +1,5 @@
 # Release Notes
 
-## macKinect 2.5.1
-
-Release date: 2026-12-21
-
-### Fixes
-
-- Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
-
-### Verification summary
-
-- CMake build and CLI smoke checks pass.
-- Packaged ZIP, DMG and SHA256 checksum assets are attached to this release; verify them in the downloads folder with `shasum -a 256 -c`.
-
----
-
 ## macKinect 2.5.0
 
 Release date: 2026-12-21
@@ -34,6 +19,7 @@ Release date: 2026-12-21
 
 ### Bug fixes and hardening
 
+- Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
 - Late session saves no longer reactivate an old session after New scan or opening another session.
 - New scan, reset and Clear mesh are blocked while a session load or background operation is running.
 - Mesh session files validate counts, finite vertex data, triangle lists and index ranges. Missing, corrupt or outside-folder mesh paths fall back to the point cloud.
@@ -56,7 +42,7 @@ Release date: 2026-12-21
 ### Known limitations and help wanted
 
 - Native camera publishing needs a paid Apple Developer identity, provisioning profile and user approval. Ad hoc builds may stay inactive; use OBS Virtual Camera until the camera extension reports active.
-- Kinect v1 audio needs a user-supplied `audios.bin`; Kinect v2 has no audio path. Kinect v1 motor and LED controls stay disabled because the libfreenect/libusb path can crash.
+- Kinect v1 audio needs a user-supplied `audios.bin`; Kinect v2 has no audio path.
 - Live Kinect hardware validation is still incomplete, especially depth return on Kinect v1, camera extension approval, microphone capture, OSC receivers and scan quality on physical sensors.
 - Tracking uses Apple Vision on RGB with optional depth fusion; it is not a native Kinect skeleton. 3D frame alignment is best-effort and can drift or reject frames on fast motion or poor overlap.
 - Release assets are ad hoc signed unless built with a signing identity and are not notarized.

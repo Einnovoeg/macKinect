@@ -2,7 +2,7 @@
 
 macKinect is a macOS app for Microsoft Kinect v1 and Kinect v2 sensors. It handles live preview, image and video capture, 3D scanning, Apple Vision tracking with OSC output, and optional system audio and camera integration.
 
-Current version: 2.5.1.
+Current version: 2.5.0.
 
 The app is usable for live preview, capture and OBS virtual camera streaming. Some hardware features are still incomplete. See [Known limitations and help wanted](#known-limitations-and-help-wanted).
 

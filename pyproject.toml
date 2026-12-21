@@ -1,6 +1,6 @@
 [project]
 name = "mackinect"
-version = "2.5.1"
+version = "2.5.0"
 description = "Native macOS control center for Microsoft Kinect v1/v2"
 readme = "README.md"
 requires-python = ">=3.10"

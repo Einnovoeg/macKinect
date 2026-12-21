@@ -36,7 +36,7 @@ if [[ -z "${CMAKE_BIN}" ]]; then
   exit 1
 fi
 
-APP_VERSION="2.5.1"
+APP_VERSION="2.5.0"
 if [[ -f "${SCRIPT_DIR}/VERSION" ]]; then
   APP_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
 fi
