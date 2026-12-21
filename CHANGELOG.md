@@ -2,6 +2,10 @@
 
 All notable changes to `macKinect` are documented in this file.
 
+## 2.5.1 - 2026-12-21
+
+- Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
+
 ## 2.5.0 - 2026-12-21
 
 - Removed the old C++ apps (`KinectMacOsApp` and `kinect-control-center`) and their OpenGL/GLUT build targets.

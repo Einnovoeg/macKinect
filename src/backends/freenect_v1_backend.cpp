@@ -385,14 +385,11 @@ class FreenectV1Device final : public KinectDevice {
   }
 
   bool supportsMotor() const override {
-    // On current macOS/libusb setups the Kinect v1 motor control path can
-    // expose a null control handle and crash inside freenect_set_tilt_degs().
-    // Keep motor controls disabled until the subdevice path is made reliable.
-    return false;
+    return true;
   }
 
   bool supportsLed() const override {
-    return false;
+    return true;
   }
 
   bool supportsAudioInput() const override {
@@ -631,9 +628,8 @@ class FreenectV1Backend final : public KinectBackend {
       setenv("LIBFREENECT_FIRMWARE_PATH", firmware_dir_.c_str(), 1);
     }
 
-    // Motor subdevice is intentionally excluded: on current macOS/libusb
-    // setups it can expose a null control handle and crash inside libfreenect.
-    freenect_device_flags selected = FREENECT_DEVICE_CAMERA;
+    freenect_device_flags selected =
+        static_cast<freenect_device_flags>(FREENECT_DEVICE_CAMERA | FREENECT_DEVICE_MOTOR);
     if (has_audio_firmware_) {
       selected = static_cast<freenect_device_flags>(selected | FREENECT_DEVICE_AUDIO);
     }

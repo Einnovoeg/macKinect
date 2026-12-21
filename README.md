@@ -2,7 +2,7 @@
 
 macKinect is a macOS app for Microsoft Kinect v1 and Kinect v2 sensors. It handles live preview, image and video capture, 3D scanning, Apple Vision tracking with OSC output, and optional system audio and camera integration.
 
-Current version: 2.5.0.
+Current version: 2.5.1.
 
 The app is usable for live preview, capture and OBS virtual camera streaming. Some hardware features are still incomplete. See [Known limitations and help wanted](#known-limitations-and-help-wanted).
 
@@ -15,7 +15,7 @@ The app is usable for live preview, capture and OBS virtual camera streaming. So
 - Saves scans under `Pictures/KinectCaptures` with preview images and mesh data. You can reopen a saved scan later and keep cleaning it.
 - Restores the last workspace, scanner step and scan session on launch.
 - Apple Vision face, body and hand tracking, with depth fusion and OSC output to VRChat or another OSC listener.
-- Camera controls where the hardware supports them: mirror, exposure, white balance, near mode and IR brightness. Tilt and LED are disabled.
+- Camera controls where the hardware supports them: mirror, exposure, white balance, near mode, IR brightness, tilt motor and status LED.
 - OBS Virtual Camera output over Syphon.
 - Optional system microphone (CoreAudio HAL) and camera (Camera Extension) publishing.
 
@@ -188,7 +188,6 @@ This builds the app and writes a ZIP, a DMG and a SHA256 checksum file to `dist/
 - **Hardware testing is incomplete.** Live Kinect v1 depth returned no data on the test machine used for 2.5.0, while RGB and IR worked. Device discovery, streaming, capture, scanning, tracking, audio and system publishing still need testing on more real sensors, Macs and macOS versions.
 - **Camera publishing needs signing and approval.** The Camera Extension needs a paid Apple Developer identity, a provisioning profile and user approval. Ad hoc signed HAL bundles may be ignored by macOS. Use OBS Virtual Camera until the extension is active.
 - **Kinect v1 audio needs `audios.bin`.** Kinect v2 audio is not implemented.
-- **Tilt and LED controls are disabled.** The motor path can crash with current libfreenect and libusb setups, so the backend does not claim the motor subdevice.
 - **Tracking is not a native Kinect skeleton.** Poses come from Apple Vision on the RGB stream. Depth fusion adds 3D positions, and estimated trackers fill gaps. Results depend on lighting, framing and calibration. OSC output needs more testing with real receivers.
 - **Scanning needs good overlapping views.** Frame alignment can reject frames or drift on fast movement, repeated textures or large viewpoint changes. One-sided or sparse scans can produce rough meshes or holes.
 - **Release builds are ad hoc signed and not notarized.** Prebuilt packages are arm64 only.

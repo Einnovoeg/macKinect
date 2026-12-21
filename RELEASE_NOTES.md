@@ -1,5 +1,20 @@
 # Release Notes
 
+## macKinect 2.5.1
+
+Release date: 2026-12-21
+
+### Fixes
+
+- Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
+
+### Verification summary
+
+- CMake build and CLI smoke checks pass.
+- Packaged ZIP, DMG and SHA256 checksum assets are attached to this release; verify them in the downloads folder with `shasum -a 256 -c`.
+
+---
+
 ## macKinect 2.5.0
 
 Release date: 2026-12-21
