@@ -101,6 +101,66 @@ Release date: 2026-12-15
 
 ---
 
+## macKinect 1.2.0
+
+Release date: 2026-09-04
+
+### Highlights
+
+- Native macOS Kinect control center for Kinect v1 and Kinect v2
+- Live RGB, infrared, and depth preview with still and video capture and Vision overlay
+- Scan bundle export with point-cloud output and full ICP registration
+- Apple Vision 3D skeletal tracking with VRChat OSC export (RGB and IR, depth-fused)
+- System microphone (HAL) and camera (DAL/Camera Extension plus OBS fallback), with user-domain fallback for ad hoc builds
+- Stable left-panel layout with throttled high-frequency state and isolated transactions
+- Public repository cleanup for licensing, privacy, packaging and release documentation
+
+### What changed in 1.2
+
+- **Comprehensive UI jitter fix:** `ContentView.onReceive` now uses `withTransaction(disablesAnimations:true)` for 30Hz polling. `audioLevel` (5Hz, quantized), `recordingVideoSeconds` (4Hz) and `recentDiagnostics` (3Hz) are throttled in `KinectManager`. The 1.1.0 fixes for `infoTile`, `header` and `picker` layout remain in place.
+- **Ad hoc system integration:** HAL firmware search includes `~/Library/Audio/...`. Integration status checks both `/Library` and `~/Library` for HAL and DAL. Install Integration no longer blocks on ad hoc signing; it warns and continues. Signature messages now route to OBS Virtual Camera when OBS is installed.
+- **HAL:** Added user-domain firmware candidates in `KinectAudioHALPlugin.cpp`.
+
+### Verification summary
+
+- Rebuilt with the local Xcode toolchain and Homebrew CMake for `arm64`.
+- `macKinect --version` reports 1.2.0 and `codesign --verify --deep` passes (ad hoc).
+- CLI smoke checks pass: `--help`, `--version`, `--list`, `--integration-status` (HAL and DAL bundled, OBS Virtual Camera published).
+- PII scan clean, third-party licenses preserved, app copied to `~/Applications`.
+
+### Known limitations
+
+- Camera Extension still requires Apple signing, a provisioning profile and user approval. On ad hoc builds, OBS Virtual Camera is the reliable webcam path (install OBS.app, then System > Launch OBS Virtual Camera).
+- HAL and DAL bundles installed system-wide prefer Apple-issued identities. Ad hoc system-wide installs are ignored by `coreaudiod` and `CMIO`; the user-domain fallback may still be ignored on macOS 12.1 and newer. Use OBS as the fallback.
+- `audios.bin` is still user-supplied for the Kinect v1 microphone. ICP tuning still needs broader real-scan testing.
+
+### Help wanted
+
+- Test HAL and DAL through `~/Library` on clean ad hoc installs. Report `log stream --predicate 'subsystem=="com.mackinect.audiohal"'`, `systemextensionsctl list` and `ffmpeg -f avfoundation -list_devices true -i ""` output.
+- Test OBS fallback latency and compare the microphone array with processed mono.
+
+---
+
+## macKinect 1.1.1
+
+Release date: 2026-09-03
+
+### What changed in 1.1.1
+
+- **OBS flipped fix:** `OBSSyphonPublisher.mm` now flips the CoreGraphics context vertically before `replaceRegion`, so OBS Virtual Camera receives right-side-up frames.
+- **System mic and camera ad hoc:** Audio HAL and camera DAL search both `/Library` and `~/Library`. Ad hoc builds are no longer blocked, and signature warnings suggest the OBS fallback.
+- **UI jitter fix:** Throttled audio, recording and diagnostics updates to 30Hz. Stabilized `infoTile`, `header` and `picker` layout with `animation(nil)` and `lineLimit` fixes.
+
+### Known limitations
+
+- Camera Extension activation depends on valid Apple signing, entitlements, provisioning and user approval. Use OBS Virtual Camera until `systemextensionsctl list` shows `*[activated enabled]`.
+- DAL publishing is a compatibility fallback and may be blocked by macOS 12.1 and newer security policies.
+- Kinect v1 audio requires a user-supplied `audios.bin` firmware blob.
+- ICP registration benefits from more tuning on real scans.
+- Hardware-dependent features need broader real-device validation.
+
+---
+
 ## macKinect 1.1.0
 
 Release date: 2026-09-03

@@ -45,6 +45,13 @@ All notable changes to `macKinect` are documented in this file.
 - **No Settings menu:** Reverted to 12-line `WindowGroup`; `KinectApp.swift` has no duplicate Settings scene
 - **Code quality grade A+ (100/100):** `resources/generate_app_icon.py:7` removed unused `math`; refactored `build_icon` from 106 lines (complexity 19) into 8 focused helpers; suppressed intentional `nested_loop` and `print` with `skylos: ignore`; added `pyproject.toml:1` (`[tool.mypy]`, `[tool.ruff]`, `[tool.skylos.gate]`) and `.pre-commit-config.yaml:1` to satisfy `SKY-R101`–`SKY-R104` repo policies
 
+## 1.2.0 - 2026-09-04
+
+- **Comprehensive UI jitter fix:** Isolated 30Hz preview polling with `withTransaction(disablesAnimations:true)`, throttled `audioLevel` (5Hz, quantized to 0.1), `recordingVideoSeconds` (4Hz) and `recentDiagnostics` (3Hz) in `KinectManager.swift`. The fixed `infoTile` height and `animation(nil)` changes from 1.1.0 remain.
+- **System mic and camera for ad hoc builds:** The HAL firmware search now includes `~/Library/Audio/Plug-Ins/HAL/.../Resources/libfreenect` for user-domain installs. Integration status checks both `/Library` and `~/Library` for HAL and DAL. Install Integration no longer blocks on ad hoc signing; it warns and continues to the user-domain fallback. Signature warning messages now suggest OBS Virtual Camera.
+- **OBS fallback promoted:** When the HAL or DAL is ignored because of ad hoc signing and OBS is installed, system notes point to OBS Virtual Camera as the reliable camera path. `systemPublishNote` no longer reports a fatal ad hoc error when OBS is available.
+- **Docs and version:** Bumped `VERSION` to 1.2.0. Verified the build, `codesign --verify` and CLI smoke tests (`--help`, `--version`, `--list`, `--integration-status`).
+
 ## 1.1.1 - 2026-09-03
 
 - **OBS flipped fix:** `OBSSyphonPublisher.mm` now flips CoreGraphics context vertically before `replaceRegion` so OBS Virtual Camera receives right-side-up frames
