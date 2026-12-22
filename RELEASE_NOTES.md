@@ -21,6 +21,7 @@ Release date: 2026-12-21
 
 - Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
 - Fixed Connect being grayed out and ignored while **Publish to macOS apps** was on. Connect and Start stream now turn system publish off and take the Kinect back instead of staying disabled.
+- Replaced the app icon with a new design that shows the Kinect sensor, depth scan grid and tracked hand.
 - Late session saves no longer reactivate an old session after New scan or opening another session.
 - New scan, reset and Clear mesh are blocked while a session load or background operation is running.
 - Mesh session files validate counts, finite vertex data, triangle lists and index ranges. Missing, corrupt or outside-folder mesh paths fall back to the point cloud.
