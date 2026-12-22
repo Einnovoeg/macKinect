@@ -5,6 +5,7 @@ All notable changes to `macKinect` are documented in this file.
 ## 2.5.0 - 2026-12-21
 
 - Re-enabled Kinect v1 tilt motor and status LED controls. The backend claims the motor subdevice again and reports motor and LED support to the UI.
+- Fixed Connect being grayed out and ignored while **Publish to macOS apps** was on. Connect and Start stream now turn system publish off and take the Kinect back instead of staying disabled.
 
 - Removed the old C++ apps (`KinectMacOsApp` and `kinect-control-center`) and their OpenGL/GLUT build targets.
 - Removed the legacy CoreMediaIO DAL plugin from the CMake build, app bundle, system integration install script and Swift UI. The UI and docs now mark the DAL path as unsupported.

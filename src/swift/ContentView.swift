@@ -216,8 +216,8 @@ struct ContentView: View {
                     Button("Connect") {
                         manager.connectSelectedDevice()
                     }
-                    .disabled(manager.selectedDeviceID.isEmpty || manager.publishToSystem)
-                    .help("Open the selected Kinect and start streaming.")
+                    .disabled(manager.selectedDeviceID.isEmpty)
+                    .help("Open the selected Kinect and start streaming. This turns off system publish if it is on.")
                 }
             }
         }

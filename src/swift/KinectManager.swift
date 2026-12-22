@@ -346,10 +346,12 @@ final class KinectManager: ObservableObject {
     }
 
     func connectSelectedDevice() {
+        // A manual Connect always wins over the system publish toggle. Turn
+        // publish off first so the camera extension or audio HAL releases the
+        // Kinect instead of leaving the Connect button unusable.
         if publishToSystem {
-            status = "Turn off Publish to macOS Apps before opening the Kinect in macKinect."
-            trace("device", "Connect request denied because system publish is enabled.")
-            return
+            trace("device", "Connect requested while system publish is on; turning system publish off.")
+            setSystemPublish(false)
         }
         guard let bridge else { return }
         guard let selected = devices.first(where: { $0.id == selectedDeviceID }) else {
@@ -410,10 +412,11 @@ final class KinectManager: ObservableObject {
     }
 
     func startStreaming() {
+        // Same rule as Connect: a live in-app stream takes the Kinect back
+        // from system publish instead of being blocked by the toggle.
         if publishToSystem {
-            status = "Turn off Publish to macOS Apps before starting a live macKinect stream."
-            trace("device", "Start stream request denied because system publish is enabled.")
-            return
+            trace("device", "Start stream requested while system publish is on; turning system publish off.")
+            setSystemPublish(false)
         }
         guard connected else {
             status = "Connect a device first."

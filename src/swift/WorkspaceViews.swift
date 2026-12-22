@@ -116,7 +116,7 @@ struct StreamPreviewControls: View {
 
     @ViewBuilder
     private func streamToggleButton(compact: Bool) -> some View {
-        let canStart = manager.connected && !manager.publishToSystem
+        let canStart = manager.connected
         if manager.streaming {
             Button {
                 manager.stopStreaming()
@@ -350,8 +350,8 @@ struct LiveWorkspaceView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(AppTheme.accent)
-                                .disabled(manager.selectedDeviceID.isEmpty || manager.publishToSystem)
-                                .help("Open the selected Kinect and start streaming.")
+                                .disabled(manager.selectedDeviceID.isEmpty)
+                                .help("Open the selected Kinect and start streaming. This turns off system publish if it is on.")
                             }
                         }
 
@@ -590,16 +590,16 @@ struct CaptureWorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AppTheme.accent)
-                .disabled(manager.selectedDeviceID.isEmpty || manager.publishToSystem)
-                .help("Open the selected Kinect and start streaming.")
+                .disabled(manager.selectedDeviceID.isEmpty)
+                .help("Open the selected Kinect and start streaming. This turns off system publish if it is on.")
             } else if !manager.streaming {
                 Button("Start stream") {
                     manager.startStreaming()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AppTheme.accent)
-                .disabled(manager.publishToSystem)
-                .help("Start the live Kinect stream.")
+                .disabled(!manager.connected)
+                .help("Start the live Kinect stream. This turns off system publish if it is on.")
             }
         }
         .padding(24)
@@ -941,7 +941,7 @@ struct DeviceWorkspaceView: View {
                             Button("Connect") { manager.connectSelectedDevice() }
                                 .buttonStyle(.borderedProminent)
                                 .tint(AppTheme.accent)
-                                .disabled(manager.selectedDeviceID.isEmpty || manager.publishToSystem)
+                                .disabled(manager.selectedDeviceID.isEmpty)
                         }
                     }
                 }
